@@ -16,6 +16,7 @@ targets:
     entitlements:
       path: Resources/MimiAIFitness.entitlements
       properties:
+        application-identifier: com.mimifitness.MimiAIFitness
         com.apple.developer.healthkit: true
     dependencies:
       - sdk: HealthKit.framework

@@ -102,10 +102,12 @@ jobs:
           CODESIGN_ENTS=$(codesign -d --entitlements :- "$VERIFY_APP" 2>&1)
           echo "$CODESIGN_ENTS"
           echo "$CODESIGN_ENTS" | grep -q "com.apple.developer.healthkit"
+          echo "$CODESIGN_ENTS" | grep -q "application-identifier"
           ! echo "$CODESIGN_ENTS" | grep -qi "invalid entitlements blob"
           echo "=== ldid -e Embedded Entitlements ==="
           ENTS_OUTPUT=$(/usr/local/bin/ldid -e "$VERIFY_APP/$EXEC_NAME")
           echo "$ENTS_OUTPUT"
+          echo "$ENTS_OUTPUT" | grep -q "application-identifier"
           echo "$ENTS_OUTPUT" | grep -q "com.apple.developer.healthkit"
           echo "$ENTS_OUTPUT" | grep -A1 "com.apple.developer.healthkit" | grep -q "<true/>"
 
