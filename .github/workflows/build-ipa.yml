@@ -26,12 +26,16 @@ jobs:
         working-directory: ios/MimiAIFitness
         run: swift test --parallel
 
-      - name: Install XcodeGen
+      - name: Install XcodeGen and ldid
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
             brew install xcodegen
           fi
+          if ! command -v ldid >/dev/null 2>&1; then
+            brew install ldid
+          fi
           xcodegen --version
+          which ldid
 
       - name: Generate Xcode project
         working-directory: ios/MimiAIFitness
@@ -52,18 +56,43 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_IDENTITY=""
 
-      - name: Package IPA and verify structure
+      - name: Embed HealthKit Entitlements with ldid and Package IPA
         working-directory: ios/MimiAIFitness
         run: |
           mkdir -p build/ipa/Payload
           cp -R build/MimiAIFitness.xcarchive/Products/Applications/MimiAIFitness.app build/ipa/Payload/
+          APP_DIR="build/ipa/Payload/MimiAIFitness.app"
+          EXEC_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_DIR/Info.plist")
+          echo "CFBundleExecutable: $EXEC_NAME"
+          ls -la "$APP_DIR/$EXEC_NAME"
+          ldid -SResources/MimiAIFitness.entitlements "$APP_DIR/$EXEC_NAME"
           (cd build/ipa && zip -r ../MimiAIFitness-Final.ipa Payload)
-          echo "=== IPA Contents ==="
-          unzip -l build/MimiAIFitness-Final.ipa
+
+      - name: Verify Entitlements and Info.plist inside Final IPA
+        working-directory: ios/MimiAIFitness
+        run: |
+          rm -rf build/verify_ipa
+          mkdir -p build/verify_ipa
+          unzip -q build/MimiAIFitness-Final.ipa -d build/verify_ipa
+          VERIFY_APP="build/verify_ipa/Payload/MimiAIFitness.app"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$VERIFY_APP/Info.plist")
+          EXEC_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$VERIFY_APP/Info.plist")
+          HEALTH_DESC=$(/usr/libexec/PlistBuddy -c "Print :NSHealthShareUsageDescription" "$VERIFY_APP/Info.plist")
+          echo "=== Info.plist Verification ==="
+          echo "CFBundleIdentifier: $BUNDLE_ID"
+          echo "CFBundleExecutable: $EXEC_NAME"
+          echo "NSHealthShareUsageDescription: $HEALTH_DESC"
+          test "$BUNDLE_ID" = "com.mimifitness.MimiAIFitness"
+          test -n "$HEALTH_DESC"
           echo "=== Mach-O Binary Info ==="
-          file build/ipa/Payload/MimiAIFitness.app/MimiAIFitness
-          echo "=== CodeSign Info ==="
-          codesign -dvv build/ipa/Payload/MimiAIFitness.app 2>&1 || true
+          file "$VERIFY_APP/$EXEC_NAME"
+          echo "=== ldid -e Embedded Entitlements ==="
+          ENTS_OUTPUT=$(ldid -e "$VERIFY_APP/$EXEC_NAME")
+          echo "$ENTS_OUTPUT"
+          echo "$ENTS_OUTPUT" | grep -q "com.apple.developer.healthkit"
+          echo "$ENTS_OUTPUT" | grep -A1 "com.apple.developer.healthkit" | grep -q "<true/>"
+          echo "=== codesign -d --entitlements (read-only check) ==="
+          codesign -d --entitlements :- "$VERIFY_APP" 2>&1 || true
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4

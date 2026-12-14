@@ -64,18 +64,9 @@ public final class HealthKitService: @unchecked Sendable {
         guard HKHealthStore.isHealthDataAvailable() else {
             return (.unavailable, .unavailable)
         }
-        try await store.requestAuthorization(toShare: shareTypes, read: readTypes)
-        // iOS 隐私规定：无法通过 API 直接判断读取权限是否被拒绝，仅可确认写入权限状态
-        let writeAuth: PlatformPermissionState = {
-            guard let w = HKObjectType.quantityType(forIdentifier: .bodyMass) else { return .unavailable }
-            switch store.authorizationStatus(for: w) {
-            case .sharingAuthorized: return .authorized
-            case .sharingDenied: return .denied
-            case .notDetermined: return .notDetermined
-            @unknown default: return .notDetermined
-            }
-        }()
-        return (.readStatusPrivate, writeAuth)
+        try await store.requestAuthorization(toShare: nil, read: readTypes)
+        // iOS 隐私规定：无法通过 API 直接判断读取权限是否被拒绝；本应用仅读取不写入 Apple 健康
+        return (.readStatusPrivate, .unavailable)
         #else
         return (.unavailable, .unavailable)
         #endif
