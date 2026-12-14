@@ -165,7 +165,7 @@ public final class SQLiteDatabase: @unchecked Sendable {
     }
 
     public static func columnDate(_ stmt: OpaquePointer, index: Int32) -> Date? {
-        guard let ts = columnDouble(stmt, index) else { return nil }
+        guard let ts = columnDouble(stmt, index: index) else { return nil }
         return Date(timeIntervalSince1970: ts)
     }
 
