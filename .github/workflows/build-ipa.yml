@@ -65,7 +65,12 @@ jobs:
           EXEC_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_DIR/Info.plist")
           echo "CFBundleExecutable: $EXEC_NAME"
           ls -la "$APP_DIR/$EXEC_NAME"
-          ldid -SResources/MimiAIFitness.entitlements "$APP_DIR/$EXEC_NAME"
+          tr -d '\r' < Resources/MimiAIFitness.entitlements > build/clean.entitlements
+          plutil -lint build/clean.entitlements
+          codesign --remove-signature "$APP_DIR/$EXEC_NAME" || true
+          ldid -Sbuild/clean.entitlements "$APP_DIR/$EXEC_NAME"
+          echo "=== Immediate ldid -e check ==="
+          ldid -e "$APP_DIR/$EXEC_NAME"
           (cd build/ipa && zip -r ../MimiAIFitness-Final.ipa Payload)
 
       - name: Verify Entitlements and Info.plist inside Final IPA
