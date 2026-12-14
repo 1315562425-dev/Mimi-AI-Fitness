@@ -335,6 +335,29 @@ struct DataSourceCenterView: View {
                 }
             }
 
+            if src.sourceId == DataSourceID.miHome.rawValue {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("官方直连").font(.caption2).foregroundStyle(.secondary)
+                        Spacer()
+                        Text("未具备开放资格（仅生态链/合作企业）").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text("Apple 健康中转").font(.caption2).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(src.connectionState.displayName).font(.caption2.bold()).foregroundStyle(colorForState(src.connectionState))
+                    }
+                    HStack {
+                        Text("文件导入 / OCR").font(.caption2).foregroundStyle(.secondary)
+                        Spacer()
+                        Text("本地可用").font(.caption2.bold()).foregroundStyle(MimiTheme.accentEmerald)
+                    }
+                }
+                .padding(8)
+                .background(Color.primary.opacity(0.035))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+
             // 快捷连接 / 导入入口
             HStack(spacing: 8) {
                 if src.sourceId == DataSourceID.appleHealth.rawValue || src.sourceId == DataSourceID.appleWatch.rawValue || src.sourceId == DataSourceID.miHome.rawValue {
@@ -346,6 +369,15 @@ struct DataSourceCenterView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .disabled(appState.isSyncingHealthKit || src.connectionState == .disabled)
+                }
+                if src.sourceId == DataSourceID.miHome.rawValue {
+                    Button {
+                        importTargetSource = src
+                    } label: {
+                        Label("文件导入", systemImage: "doc.badge.plus")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 } else if src.sourceId == DataSourceID.xiaomiHealth.rawValue
                             || src.sourceId == DataSourceID.huaweiHealth.rawValue
                             || src.sourceId == DataSourceID.garmin.rawValue
@@ -425,9 +457,10 @@ struct MiHomeDetailView: View {
 
     var body: some View {
         Form {
-            Section("米家（Mi Home）概览") {
-                LabeledContent("当前状态", value: source.connectionState.displayName)
-                LabeledContent("同步通道", value: "米家 → Apple 健康 → Mimi-AI-Fitness")
+            Section("米家三通道状态（如实展示）") {
+                LabeledContent("官方直连", value: "未具备资格（仅对小米生态链/合作伙伴开放）")
+                LabeledContent("Apple 健康中转", value: source.connectionState.displayName)
+                LabeledContent("文件导入 / OCR", value: "本地可用（CSV / JSON / TXT / 图片）")
                 LabeledContent("已读取米家记录", value: "\(source.recordCount) 条")
                 LabeledContent("最近同步时间", value: source.lastSyncAt?.formatted(date: .abbreviated, time: .shortened) ?? "尚未同步")
             }
