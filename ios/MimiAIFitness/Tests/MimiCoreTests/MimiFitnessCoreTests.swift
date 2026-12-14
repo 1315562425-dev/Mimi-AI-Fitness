@@ -194,4 +194,54 @@ final class MimiFitnessCoreTests: XCTestCase {
         let nutSummary = NutritionService.summarizeDay(date: now, logs: logs, target: NutritionTarget(), safety: safety)
         XCTAssertFalse(nutSummary.safetyNotices.isEmpty)
     }
+
+    func testDataSourceCenterHonestStates() throws {
+        let repo = try makeInMemoryRepo()
+        let engine = DataSourcePriorityEngine(repository: repo)
+
+        // 1. 初始状态：HealthKit 可用时为“等待授权”，无官方直连的小米/其他设备为“未配置”，本地录入/OCR为“已连接”
+        let initialSources = try engine.buildAllDataSourcesInfo(isHealthKitAvailable: true)
+        let byId = Dictionary(uniqueKeysWithValues: initialSources.map { ($0.sourceId, $0) })
+        XCTAssertEqual(byId[DataSourceID.appleHealth.rawValue]?.connectionState, .awaitingAuthorization)
+        XCTAssertEqual(byId[DataSourceID.appleWatch.rawValue]?.connectionState, .awaitingAuthorization)
+        XCTAssertEqual(byId[DataSourceID.iPhone.rawValue]?.connectionState, .awaitingAuthorization)
+        XCTAssertEqual(byId[DataSourceID.xiaomiScale.rawValue]?.connectionState, .unconfigured)
+        XCTAssertEqual(byId[DataSourceID.otherDevice.rawValue]?.connectionState, .unconfigured)
+        XCTAssertEqual(byId[DataSourceID.manualEntry.rawValue]?.connectionState, .connected)
+        XCTAssertEqual(byId[DataSourceID.visionOCR.rawValue]?.connectionState, .connected)
+
+        // 2. 暂无数据（noData）持久化后不能被误判为 syncFailed
+        let noDataInfo = DataSourceInfo(
+            sourceId: DataSourceID.appleHealth.rawValue,
+            sourceName: "Apple Health",
+            deviceName: "Apple 健康 App (HealthKit)",
+            iconName: "heart.text.square.fill",
+            connectionState: .noData,
+            supportedMetrics: [.weight, .steps],
+            lastSyncAt: Date(),
+            readPermission: .readStatusPrivate,
+            writePermission: .notDetermined,
+            lastSyncMessage: "暂无数据"
+        )
+        try repo.saveDataSourceState(noDataInfo)
+
+        // 3. 手动录入写入真实记录后状态自动体现为 syncSucceeded
+        try repo.insertMetricSamples([
+            MetricSample(
+                metricType: .weight,
+                value: 75.0,
+                sourceId: DataSourceID.manualEntry.rawValue,
+                sourceName: "手动录入",
+                deviceName: "iPhone",
+                importMethod: .manual,
+                isManual: true
+            )
+        ])
+
+        let updatedSources = try engine.buildAllDataSourcesInfo(isHealthKitAvailable: true)
+        let updatedById = Dictionary(uniqueKeysWithValues: updatedSources.map { ($0.sourceId, $0) })
+        XCTAssertEqual(updatedById[DataSourceID.appleHealth.rawValue]?.connectionState, .noData)
+        XCTAssertEqual(updatedById[DataSourceID.manualEntry.rawValue]?.connectionState, .syncSucceeded)
+        XCTAssertEqual(updatedById[DataSourceID.manualEntry.rawValue]?.recordCount, 1)
+    }
 }

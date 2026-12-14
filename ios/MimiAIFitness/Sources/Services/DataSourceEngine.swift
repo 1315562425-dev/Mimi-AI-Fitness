@@ -198,25 +198,75 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
     }
 
     /// 构建“我的 → 数据来源与权限”列表（不含 DeepSeek AI）
-    public func buildAllDataSourcesInfo() throws -> [DataSourceInfo] {
+    public func buildAllDataSourcesInfo(isHealthKitAvailable: Bool = false) throws -> [DataSourceInfo] {
         let savedStates = try repository.fetchSavedDataSourceStates()
         var list: [DataSourceInfo] = []
         for src in DataSourceID.allCases {
             let count = try repository.countSamples(bySourceId: src.rawValue)
             let saved = savedStates[src.rawValue]
-            let defaultRead: PlatformPermissionState = (src == .appleHealth || src == .appleWatch) ? .notDetermined : .localReady
-            let defaultWrite: PlatformPermissionState = (src == .appleHealth) ? .notDetermined : .unavailable
-            let defaultConn: DataSourceConnectionState = (src == .manualEntry || src == .visionOCR) ? .connected : .disconnected
+
+            let defaultRead: PlatformPermissionState = {
+                switch src {
+                case .appleHealth, .appleWatch, .iPhone:
+                    return isHealthKitAvailable ? .notDetermined : .unavailable
+                case .manualEntry, .visionOCR:
+                    return .localReady
+                case .xiaomiScale, .otherDevice, .otherFitnessApp:
+                    return .unavailable
+                }
+            }()
+
+            let defaultWrite: PlatformPermissionState = {
+                switch src {
+                case .appleHealth:
+                    return isHealthKitAvailable ? .notDetermined : .unavailable
+                case .manualEntry:
+                    return .localReady
+                default:
+                    return .unavailable
+                }
+            }()
+
+            let defaultConn: DataSourceConnectionState = {
+                switch src {
+                case .appleHealth, .appleWatch, .iPhone:
+                    return isHealthKitAvailable ? .awaitingAuthorization : .unconfigured
+                case .manualEntry, .visionOCR:
+                    return count > 0 ? .syncSucceeded : .connected
+                case .xiaomiScale, .otherDevice, .otherFitnessApp:
+                    return .unconfigured
+                }
+            }()
+
             let defaultDevice: String = {
                 switch src {
-                case .appleHealth: return "Apple 健康 App"
-                case .appleWatch: return "Apple Watch"
-                case .iPhone: return "iPhone 传感器"
-                case .xiaomiScale: return "小米体脂秤"
-                case .manualEntry: return "本机手动录入"
-                case .visionOCR: return "Apple Vision OCR"
-                case .otherDevice: return "外部蓝牙/导出设备"
-                case .otherFitnessApp: return "第三方健身导入"
+                case .appleHealth: return "Apple 健康 App (HealthKit)"
+                case .appleWatch: return "通过 iPhone HealthKit 获取"
+                case .iPhone: return "通过 iPhone HealthKit 获取"
+                case .xiaomiScale: return "无官方直连 API（请用 OCR 或手动录入）"
+                case .manualEntry: return "本机 SQLite 手动录入"
+                case .visionOCR: return "Apple Vision 本地图片识别"
+                case .otherDevice: return "预留标准化 Provider 接口"
+                case .otherFitnessApp: return "预留标准化 Provider 接口"
+                }
+            }()
+
+            let defaultMessage: String? = {
+                switch src {
+                case .appleHealth:
+                    return isHealthKitAvailable ? "尚未请求 HealthKit 授权，点击下方「授权并同步」以读取健康数据。" : "当前运行环境不支持 HealthKit。"
+                case .appleWatch:
+                    return "Apple Watch 数据通过 iPhone HealthKit 间接读取，无需单独配对。"
+                case .iPhone:
+                    return "iPhone 计步与活动数据通过 HealthKit 读取。"
+                case .xiaomiScale:
+                    return "小米健康无公开直连授权接口，当前支持「截图 OCR 识别」与「手动录入」。"
+                case .manualEntry:
+                    return "本机手动录入可用，数据直接保存至 SQLite。"
+                case .visionOCR:
+                    return "本机 Apple Vision OCR 可用，识别后需人工确认保存。"
+                case .otherDevice, .otherFitnessApp:
+                    return "已预留标准化 HealthDataProvider 协议，待后续接入具体设备 SDK。"
                 }
             }()
 
@@ -225,14 +275,25 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
                 case .xiaomiScale, .visionOCR:
                     return BodyMetricType.xiaomi19Metrics
                 case .appleHealth:
-                    return [.weight, .bodyFatPercent, .bmi, .leanBodyMass, .steps, .walkingDistance, .activeEnergy, .exerciseMinutes, .restingHeartRate, .sleepDurationMinutes]
+                    return [.weight, .bodyFatPercent, .bmi, .leanBodyMass, .height, .steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes]
                 case .appleWatch:
-                    return [.steps, .walkingDistance, .activeEnergy, .exerciseMinutes, .restingHeartRate, .sleepDurationMinutes]
+                    return [.steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes]
                 case .iPhone:
-                    return [.steps, .walkingDistance]
+                    return [.steps, .walkingDistance, .activeEnergy, .basalEnergy]
                 case .manualEntry, .otherDevice, .otherFitnessApp:
                     return BodyMetricType.allCases
                 }
+            }()
+
+            // 对于本地来源（手动录入/OCR），若未停用则根据记录数反映真实可用状态
+            let resolvedState: DataSourceConnectionState = {
+                if let s = saved?.0 {
+                    if (src == .manualEntry || src == .visionOCR) && s != .disabled {
+                        return count > 0 ? .syncSucceeded : .connected
+                    }
+                    return s
+                }
+                return defaultConn
             }()
 
             list.append(DataSourceInfo(
@@ -240,13 +301,13 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
                 sourceName: src.displayName,
                 deviceName: defaultDevice,
                 iconName: src.systemIconName,
-                connectionState: saved?.0 ?? defaultConn,
+                connectionState: resolvedState,
                 supportedMetrics: supported,
                 lastSyncAt: saved?.1,
                 readPermission: saved?.2 ?? defaultRead,
                 writePermission: saved?.3 ?? defaultWrite,
                 recordCount: count,
-                lastSyncMessage: saved?.4
+                lastSyncMessage: saved?.4 ?? defaultMessage
             ))
         }
         return list

@@ -91,22 +91,30 @@ public enum SyncStatus: String, Codable, Sendable {
     }
 }
 
-/// 数据来源连接状态
+/// 数据来源真实连接与同步状态
 public enum DataSourceConnectionState: String, Codable, CaseIterable, Sendable {
-    case connected = "connected"
+    case unconfigured = "unconfigured"
     case disconnected = "disconnected"
     case awaitingAuthorization = "awaiting_authorization"
+    case connected = "connected"
     case syncing = "syncing"
+    case syncSucceeded = "sync_succeeded"
+    case noData = "no_data"
     case syncFailed = "sync_failed"
+    case partiallyAvailable = "partially_available"
     case disabled = "disabled"
 
     public var displayName: String {
         switch self {
-        case .connected: return "已连接"
+        case .unconfigured: return "未配置"
         case .disconnected: return "未连接"
         case .awaitingAuthorization: return "等待授权"
+        case .connected: return "已连接"
         case .syncing: return "同步中"
+        case .syncSucceeded: return "同步成功"
+        case .noData: return "暂无数据"
         case .syncFailed: return "同步失败"
+        case .partiallyAvailable: return "部分可用"
         case .disabled: return "已停用"
         }
     }

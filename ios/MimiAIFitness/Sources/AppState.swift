@@ -87,7 +87,7 @@ public final class AppState: ObservableObject {
             nutritionTarget = try repository.fetchDocument(NutritionTarget.self, collection: "singleton", id: "nutrition_target") ?? NutritionTarget()
 
             bodyCompositions = try repository.fetchBodyCompositions(limit: 200)
-            dataSources = try priorityEngine.buildAllDataSourcesInfo()
+            dataSources = try priorityEngine.buildAllDataSourcesInfo(isHealthKitAvailable: healthKitService.isHealthDataAvailable)
 
             var summaries: [BodyMetricType: MetricSummary] = [:]
             for metric in BodyMetricType.allCases {
@@ -154,28 +154,95 @@ public final class AppState: ObservableObject {
         dailyActivities.first { Calendar.current.isDateInToday($0.activityDate) }
     }
 
-    public func syncHealthKit() async {
+    public func refreshOnForegroundIfAuthorized() async {
+        guard !isSyncingHealthKit, healthKitService.isHealthDataAvailable else { return }
+        let hkState = dataSources.first(where: { $0.sourceId == DataSourceID.appleHealth.rawValue })?.connectionState
+        if hkState == .connected || hkState == .syncSucceeded || hkState == .noData || hkState == .partiallyAvailable {
+            await syncHealthKit(showBanner: false)
+        }
+    }
+
+    public func syncHealthKit(showBanner: Bool = true) async {
         isSyncingHealthKit = true
+        for idx in dataSources.indices {
+            let sid = dataSources[idx].sourceId
+            if (sid == DataSourceID.appleHealth.rawValue || sid == DataSourceID.appleWatch.rawValue || sid == DataSourceID.iPhone.rawValue),
+               dataSources[idx].connectionState != .disabled {
+                dataSources[idx].connectionState = .syncing
+            }
+        }
         defer { isSyncingHealthKit = false }
         do {
             let result = try await healthKitService.syncAll(repository: repository)
-            let info = DataSourceInfo(
+            let now = Date()
+
+            let hkInfo = DataSourceInfo(
                 sourceId: DataSourceID.appleHealth.rawValue,
                 sourceName: DataSourceID.appleHealth.displayName,
-                deviceName: "Apple 健康 App",
+                deviceName: "Apple 健康 App (HealthKit)",
                 iconName: DataSourceID.appleHealth.systemIconName,
-                connectionState: result.readPermission == .unavailable ? .disconnected : .connected,
-                supportedMetrics: [.weight, .bodyFatPercent, .bmi, .leanBodyMass, .steps, .walkingDistance, .activeEnergy, .exerciseMinutes, .restingHeartRate, .sleepDurationMinutes],
-                lastSyncAt: Date(),
+                connectionState: result.connectionState,
+                supportedMetrics: [.weight, .bodyFatPercent, .bmi, .leanBodyMass, .height, .steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes],
+                lastSyncAt: now,
                 readPermission: result.readPermission,
                 writePermission: result.writePermission,
                 lastSyncMessage: result.message
             )
-            try repository.saveDataSourceState(info)
-            statusBannerMessage = result.message
+            try repository.saveDataSourceState(hkInfo)
+
+            let watchTotal = (try? repository.countSamples(bySourceId: DataSourceID.appleWatch.rawValue)) ?? 0
+            let watchState: DataSourceConnectionState = {
+                if result.connectionState == .syncFailed { return .syncFailed }
+                if result.connectionState == .unconfigured { return .unconfigured }
+                return (result.watchReadCount > 0 || watchTotal > 0) ? .syncSucceeded : .noData
+            }()
+            let watchInfo = DataSourceInfo(
+                sourceId: DataSourceID.appleWatch.rawValue,
+                sourceName: DataSourceID.appleWatch.displayName,
+                deviceName: "通过 iPhone HealthKit 获取",
+                iconName: DataSourceID.appleWatch.systemIconName,
+                connectionState: watchState,
+                supportedMetrics: [.steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes],
+                lastSyncAt: now,
+                readPermission: result.readPermission,
+                writePermission: .unavailable,
+                lastSyncMessage: watchState == .syncSucceeded
+                    ? "已通过 iPhone HealthKit 读取 Apple Watch 记录（累计 \(watchTotal) 条）。"
+                    : "已连接 HealthKit，当前暂无 Apple Watch 来源记录。"
+            )
+            try repository.saveDataSourceState(watchInfo)
+
+            let phoneTotal = (try? repository.countSamples(bySourceId: DataSourceID.iPhone.rawValue)) ?? 0
+            let phoneState: DataSourceConnectionState = {
+                if result.connectionState == .syncFailed { return .syncFailed }
+                if result.connectionState == .unconfigured { return .unconfigured }
+                return (result.iPhoneReadCount > 0 || phoneTotal > 0) ? .syncSucceeded : .noData
+            }()
+            let phoneInfo = DataSourceInfo(
+                sourceId: DataSourceID.iPhone.rawValue,
+                sourceName: DataSourceID.iPhone.displayName,
+                deviceName: "通过 iPhone HealthKit 获取",
+                iconName: DataSourceID.iPhone.systemIconName,
+                connectionState: phoneState,
+                supportedMetrics: [.steps, .walkingDistance, .activeEnergy, .basalEnergy],
+                lastSyncAt: now,
+                readPermission: result.readPermission,
+                writePermission: .unavailable,
+                lastSyncMessage: phoneState == .syncSucceeded
+                    ? "已通过 iPhone HealthKit 读取 iPhone 记录（累计 \(phoneTotal) 条）。"
+                    : "已连接 HealthKit，当前暂无 iPhone 来源记录。"
+            )
+            try repository.saveDataSourceState(phoneInfo)
+
+            if showBanner {
+                statusBannerMessage = result.message
+            }
             reloadAll()
         } catch {
-            statusBannerMessage = "HealthKit 同步失败: \(error.localizedDescription)"
+            if showBanner {
+                statusBannerMessage = "HealthKit 同步失败: \(error.localizedDescription)"
+            }
+            reloadAll()
         }
     }
 

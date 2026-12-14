@@ -4,7 +4,11 @@ import HealthKit
 #endif
 
 public struct HealthKitSyncResult: Sendable {
-    public var importedCount: Int
+    public var connectionState: DataSourceConnectionState
+    public var totalReadCount: Int
+    public var newlyInsertedCount: Int
+    public var watchReadCount: Int
+    public var iPhoneReadCount: Int
     public var sleepRecords: [SleepRecord]
     public var dailyActivities: [DailyActivityRecord]
     public var readPermission: PlatformPermissionState
@@ -32,7 +36,7 @@ public final class HealthKitService: @unchecked Sendable {
         let quantityIDs: [HKQuantityTypeIdentifier] = [
             .bodyMass, .bodyFatPercentage, .bodyMassIndex, .leanBodyMass, .height,
             .stepCount, .distanceWalkingRunning, .heartRate, .restingHeartRate,
-            .activeEnergyBurned, .appleExerciseTime
+            .activeEnergyBurned, .basalEnergyBurned, .appleExerciseTime
         ]
         for id in quantityIDs {
             if let t = HKObjectType.quantityType(forIdentifier: id) {
@@ -61,7 +65,7 @@ public final class HealthKitService: @unchecked Sendable {
             return (.unavailable, .unavailable)
         }
         try await store.requestAuthorization(toShare: shareTypes, read: readTypes)
-        // iOS 隐私规定：无法直接获知读取权限是否被拒绝，仅可确认写入权限状态
+        // iOS 隐私规定：无法通过 API 直接判断读取权限是否被拒绝，仅可确认写入权限状态
         let writeAuth: PlatformPermissionState = {
             guard let w = HKObjectType.quantityType(forIdentifier: .bodyMass) else { return .unavailable }
             switch store.authorizationStatus(for: w) {
@@ -81,43 +85,93 @@ public final class HealthKitService: @unchecked Sendable {
         #if canImport(HealthKit)
         guard HKHealthStore.isHealthDataAvailable() else {
             return HealthKitSyncResult(
-                importedCount: 0,
+                connectionState: .unconfigured,
+                totalReadCount: 0,
+                newlyInsertedCount: 0,
+                watchReadCount: 0,
+                iPhoneReadCount: 0,
                 sleepRecords: [],
                 dailyActivities: [],
                 readPermission: .unavailable,
                 writePermission: .unavailable,
-                message: "当前设备不支持 HealthKit（如模拟器未开启健康数据或非 iPhone 设备）。"
+                message: "当前设备不支持 HealthKit（例如模拟器未开启健康数据或非 iPhone 设备）。"
             )
         }
 
-        let perms = try await requestAuthorization()
+        let perms: (read: PlatformPermissionState, write: PlatformPermissionState)
+        do {
+            perms = try await requestAuthorization()
+        } catch {
+            return HealthKitSyncResult(
+                connectionState: .syncFailed,
+                totalReadCount: 0,
+                newlyInsertedCount: 0,
+                watchReadCount: 0,
+                iPhoneReadCount: 0,
+                sleepRecords: [],
+                dailyActivities: [],
+                readPermission: .notDetermined,
+                writePermission: .notDetermined,
+                message: "HealthKit 授权请求失败: \(error.localizedDescription)"
+            )
+        }
+
         let startDate = since ?? Calendar.current.date(byAdding: .day, value: -90, to: Date()) ?? Date()
         var samplesToInsert: [MetricSample] = []
+        var failedTypes: [String] = []
+        var succeededTypeCount = 0
 
-        // 1. 身体指标
-        samplesToInsert.append(contentsOf: try await queryQuantity(.bodyMass, metric: .weight, unit: .gramUnit(with: .kilo), scale: 1.0, start: startDate))
-        samplesToInsert.append(contentsOf: try await queryQuantity(.bodyFatPercentage, metric: .bodyFatPercent, unit: .percent(), scale: 100.0, start: startDate))
-        samplesToInsert.append(contentsOf: try await queryQuantity(.bodyMassIndex, metric: .bmi, unit: .count(), scale: 1.0, start: startDate))
-        samplesToInsert.append(contentsOf: try await queryQuantity(.leanBodyMass, metric: .leanBodyMass, unit: .gramUnit(with: .kilo), scale: 1.0, start: startDate))
-        samplesToInsert.append(contentsOf: try await queryQuantity(.restingHeartRate, metric: .restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), scale: 1.0, start: startDate))
+        let quantityConfigs: [(HKQuantityTypeIdentifier, BodyMetricType, HKUnit, Double, Int)] = [
+            (.bodyMass, .weight, .gramUnit(with: .kilo), 1.0, 200),
+            (.bodyFatPercentage, .bodyFatPercent, .percent(), 100.0, 200),
+            (.bodyMassIndex, .bmi, .count(), 1.0, 200),
+            (.leanBodyMass, .leanBodyMass, .gramUnit(with: .kilo), 1.0, 200),
+            (.height, .height, .meterUnit(with: .centi), 1.0, 20),
+            (.heartRate, .heartRate, HKUnit.count().unitDivided(by: .minute()), 1.0, 120),
+            (.restingHeartRate, .restingHeartRate, HKUnit.count().unitDivided(by: .minute()), 1.0, 90)
+        ]
 
-        // 2. 今日活动汇总（步数、距离、活动能量、锻炼时长）
+        for cfg in quantityConfigs {
+            do {
+                let items = try await queryQuantity(cfg.0, metric: cfg.1, unit: cfg.2, scale: cfg.3, start: startDate, limit: cfg.4)
+                samplesToInsert.append(contentsOf: items)
+                succeededTypeCount += 1
+            } catch {
+                failedTypes.append("\(cfg.1.displayName): \(error.localizedDescription)")
+            }
+        }
+
+        // 今日活动与能量汇总（步数、距离、活动能量、静息能量、锻炼时长）
         let todayStart = Calendar.current.startOfDay(for: Date())
-        let steps = try await queryDailySum(.stepCount, unit: .count(), start: todayStart)
-        let distanceMeters = try await queryDailySum(.distanceWalkingRunning, unit: .meter(), start: todayStart)
-        let activeEnergy = try await queryDailySum(.activeEnergyBurned, unit: .kilocalorie(), start: todayStart)
-        let exerciseMin = try await queryDailySum(.appleExerciseTime, unit: .minute(), start: todayStart)
-
         let dayKey = ISO8601DateFormatter().string(from: todayStart)
+
+        let stepsResult = await queryDailySumSafe(.stepCount, unit: .count(), start: todayStart)
+        let distResult = await queryDailySumSafe(.distanceWalkingRunning, unit: .meter(), start: todayStart)
+        let activeCalResult = await queryDailySumSafe(.activeEnergyBurned, unit: .kilocalorie(), start: todayStart)
+        let basalCalResult = await queryDailySumSafe(.basalEnergyBurned, unit: .kilocalorie(), start: todayStart)
+        let exerciseMinResult = await queryDailySumSafe(.appleExerciseTime, unit: .minute(), start: todayStart)
+
+        let steps = stepsResult.value
+        let distanceMeters = distResult.value
+        let activeEnergy = activeCalResult.value
+        let basalEnergy = basalCalResult.value
+        let exerciseMin = exerciseMinResult.value
+
+        if let err = stepsResult.error { failedTypes.append("步数: \(err)") } else { succeededTypeCount += 1 }
+        if let err = distResult.error { failedTypes.append("距离: \(err)") } else { succeededTypeCount += 1 }
+        if let err = activeCalResult.error { failedTypes.append("活动能量: \(err)") } else { succeededTypeCount += 1 }
+        if let err = basalCalResult.error { failedTypes.append("静息能量: \(err)") } else { succeededTypeCount += 1 }
+        if let err = exerciseMinResult.error { failedTypes.append("锻炼时长: \(err)") } else { succeededTypeCount += 1 }
+
         if steps > 0 {
             samplesToInsert.append(MetricSample(
                 id: "hk_steps_\(dayKey)",
                 metricType: .steps,
                 value: steps,
                 measuredAt: Date(),
-                sourceId: DataSourceID.appleHealth.rawValue,
-                sourceName: "Apple Health",
-                deviceName: "iPhone / Apple Watch",
+                sourceId: DataSourceID.iPhone.rawValue,
+                sourceName: "iPhone / Apple Health",
+                deviceName: "通过 iPhone HealthKit 获取",
                 sourceRecordId: "hk_steps_\(dayKey)",
                 importMethod: .healthKit
             ))
@@ -128,9 +182,9 @@ public final class HealthKitService: @unchecked Sendable {
                 metricType: .walkingDistance,
                 value: distanceMeters / 1000.0,
                 measuredAt: Date(),
-                sourceId: DataSourceID.appleHealth.rawValue,
-                sourceName: "Apple Health",
-                deviceName: "iPhone / Apple Watch",
+                sourceId: DataSourceID.iPhone.rawValue,
+                sourceName: "iPhone / Apple Health",
+                deviceName: "通过 iPhone HealthKit 获取",
                 sourceRecordId: "hk_dist_\(dayKey)",
                 importMethod: .healthKit
             ))
@@ -148,6 +202,19 @@ public final class HealthKitService: @unchecked Sendable {
                 importMethod: .healthKit
             ))
         }
+        if basalEnergy > 0 {
+            samplesToInsert.append(MetricSample(
+                id: "hk_basal_\(dayKey)",
+                metricType: .basalEnergy,
+                value: basalEnergy,
+                measuredAt: Date(),
+                sourceId: DataSourceID.appleHealth.rawValue,
+                sourceName: "Apple Health",
+                deviceName: "iPhone / Apple Watch",
+                sourceRecordId: "hk_basal_\(dayKey)",
+                importMethod: .healthKit
+            ))
+        }
         if exerciseMin > 0 {
             samplesToInsert.append(MetricSample(
                 id: "hk_exmin_\(dayKey)",
@@ -162,9 +229,27 @@ public final class HealthKitService: @unchecked Sendable {
             ))
         }
 
+        // 睡眠记录读取（最近 7 天）
+        let sleepRecords = await queryRecentSleepSafe(days: 7)
+        for sr in sleepRecords {
+            try repository.saveDocument(sr, collection: "sleep_records", id: sr.id, updatedAt: sr.wakeTime)
+            samplesToInsert.append(MetricSample(
+                id: "hk_sleep_min_\(sr.id)",
+                metricType: .sleepDurationMinutes,
+                value: Double(sr.totalMinutes),
+                measuredAt: sr.wakeTime,
+                sourceId: sr.sourceId,
+                sourceName: "Apple Watch / HealthKit",
+                deviceName: "通过 iPhone HealthKit 获取",
+                sourceRecordId: "hk_sleep_min_\(sr.id)",
+                importMethod: .healthKit
+            ))
+        }
+
         let inserted = try repository.insertMetricSamples(samplesToInsert)
+
         var activities: [DailyActivityRecord] = []
-        if steps > 0 || activeEnergy > 0 || exerciseMin > 0 {
+        if steps > 0 || activeEnergy > 0 || exerciseMin > 0 || distanceMeters > 0 {
             let act = DailyActivityRecord(
                 id: "hk_activity_\(dayKey)",
                 activityDate: todayStart,
@@ -179,17 +264,33 @@ public final class HealthKitService: @unchecked Sendable {
             activities.append(act)
         }
 
-        // 3. 睡眠记录读取（最近 7 天）
-        let sleepRecords = try await queryRecentSleep(days: 7)
-        for sr in sleepRecords {
-            try repository.saveDocument(sr, collection: "sleep_records", id: sr.id, updatedAt: sr.wakeTime)
+        let watchReadCount = samplesToInsert.filter { $0.sourceId == DataSourceID.appleWatch.rawValue }.count
+        let iPhoneReadCount = samplesToInsert.filter { $0.sourceId == DataSourceID.iPhone.rawValue }.count
+        let totalRead = samplesToInsert.count
+
+        // 严格区分：同步成功 / 暂无数据 / 部分可用 / 同步失败
+        let state: DataSourceConnectionState
+        let msg: String
+        if !failedTypes.isEmpty && succeededTypeCount == 0 {
+            state = .syncFailed
+            msg = "HealthKit 读取失败: \(failedTypes.joined(separator: "; "))"
+        } else if !failedTypes.isEmpty {
+            state = .partiallyAvailable
+            msg = "部分数据类型同步成功（共读取 \(totalRead) 条，新增 \(inserted) 条），部分受限或失败: \(failedTypes.prefix(2).joined(separator: "; "))"
+        } else if totalRead > 0 {
+            state = .syncSucceeded
+            msg = "同步成功：共读取 \(totalRead) 条健康记录，其中新增入库 \(inserted) 条（含 Apple Watch \(watchReadCount) 条）。"
+        } else {
+            state = .noData
+            msg = "已连接 HealthKit，但当前暂无可读健康数据（可能是健康 App 尚未产生记录，或系统设置中尚未开启对应类别读取权限）。"
         }
 
-        let msg = inserted > 0 || !sleepRecords.isEmpty
-            ? "同步成功，新增 \(inserted) 条指标样本，读取 \(sleepRecords.count) 条睡眠记录。"
-            : "已完成同步。若数值为空，可能是健康 App 中暂无对应记录或未在系统设置中开启读取授权。"
         return HealthKitSyncResult(
-            importedCount: inserted,
+            connectionState: state,
+            totalReadCount: totalRead,
+            newlyInsertedCount: inserted,
+            watchReadCount: watchReadCount,
+            iPhoneReadCount: iPhoneReadCount,
             sleepRecords: sleepRecords,
             dailyActivities: activities,
             readPermission: perms.read,
@@ -198,7 +299,11 @@ public final class HealthKitService: @unchecked Sendable {
         )
         #else
         return HealthKitSyncResult(
-            importedCount: 0,
+            connectionState: .unconfigured,
+            totalReadCount: 0,
+            newlyInsertedCount: 0,
+            watchReadCount: 0,
+            iPhoneReadCount: 0,
             sleepRecords: [],
             dailyActivities: [],
             readPermission: .unavailable,
@@ -214,31 +319,39 @@ public final class HealthKitService: @unchecked Sendable {
         metric: BodyMetricType,
         unit: HKUnit,
         scale: Double,
-        start: Date
+        start: Date,
+        limit: Int
     ) async throws -> [MetricSample] {
         guard let qType = HKObjectType.quantityType(forIdentifier: identifier) else { return [] }
         let predicate = HKQuery.predicateForSamples(withStart: start, end: Date(), options: .strictStartDate)
         let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)
 
         return try await withCheckedThrowingContinuation { continuation in
-            let query = HKSampleQuery(sampleType: qType, predicate: predicate, limit: 200, sortDescriptors: [sort]) { _, results, error in
+            let query = HKSampleQuery(sampleType: qType, predicate: predicate, limit: limit, sortDescriptors: [sort]) { _, results, error in
                 if let error {
-                    continuation.resume(throwing: error)
+                    let nsErr = error as NSError
+                    if nsErr.domain == HKErrorDomain && nsErr.code == HKError.errorNoData.rawValue {
+                        continuation.resume(returning: [])
+                    } else {
+                        continuation.resume(throwing: error)
+                    }
                     return
                 }
                 let samples = (results as? [HKQuantitySample] ?? []).map { hkSample -> MetricSample in
                     let rawSourceName = hkSample.sourceRevision.source.name
                     let deviceModel = hkSample.device?.name ?? rawSourceName
                     let isWatch = deviceModel.localizedCaseInsensitiveContains("Watch") || rawSourceName.localizedCaseInsensitiveContains("Watch")
-                    let sourceId = isWatch ? DataSourceID.appleWatch.rawValue : DataSourceID.appleHealth.rawValue
+                    let isPhone = !isWatch && (deviceModel.localizedCaseInsensitiveContains("iPhone") || rawSourceName.localizedCaseInsensitiveContains("iPhone"))
+                    let sourceId = isWatch ? DataSourceID.appleWatch.rawValue : (isPhone ? DataSourceID.iPhone.rawValue : DataSourceID.appleHealth.rawValue)
+                    let displaySource = isWatch ? "Apple Watch (\(rawSourceName))" : (isPhone ? "iPhone (\(rawSourceName))" : "Apple Health (\(rawSourceName))")
                     return MetricSample(
-                        id: "hk_\(hkSample.uuid.uuidString)",
+                        id: "hk_\(metric.rawValue)_\(hkSample.uuid.uuidString)",
                         metricType: metric,
                         value: hkSample.quantity.doubleValue(for: unit) * scale,
                         measuredAt: hkSample.startDate,
                         recordedAt: Date(),
                         sourceId: sourceId,
-                        sourceName: isWatch ? "Apple Watch (\(rawSourceName))" : "Apple Health (\(rawSourceName))",
+                        sourceName: displaySource,
                         deviceName: deviceModel,
                         sourceRecordId: hkSample.uuid.uuidString,
                         importMethod: .healthKit,
@@ -254,35 +367,34 @@ public final class HealthKitService: @unchecked Sendable {
         }
     }
 
-    private func queryDailySum(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit, start: Date) async throws -> Double {
-        guard let qType = HKObjectType.quantityType(forIdentifier: identifier) else { return 0 }
+    private func queryDailySumSafe(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit, start: Date) async -> (value: Double, error: String?) {
+        guard let qType = HKObjectType.quantityType(forIdentifier: identifier) else { return (0, nil) }
         let predicate = HKQuery.predicateForSamples(withStart: start, end: Date(), options: .strictStartDate)
-        return try await withCheckedThrowingContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             let query = HKStatisticsQuery(quantityType: qType, quantitySamplePredicate: predicate, options: .cumulativeSum) { _, stats, error in
                 if let error {
-                    // 无数据在 HealthKit 中有时返回错误码 11 (noData)，视为 0 而不是拒绝授权
                     let nsErr = error as NSError
                     if nsErr.domain == HKErrorDomain && nsErr.code == HKError.errorNoData.rawValue {
-                        continuation.resume(returning: 0)
+                        continuation.resume(returning: (0, nil))
                     } else {
-                        continuation.resume(returning: 0)
+                        continuation.resume(returning: (0, error.localizedDescription))
                     }
                     return
                 }
                 let val = stats?.sumQuantity()?.doubleValue(for: unit) ?? 0
-                continuation.resume(returning: val)
+                continuation.resume(returning: (val, nil))
             }
             store.execute(query)
         }
     }
 
-    private func queryRecentSleep(days: Int) async throws -> [SleepRecord] {
+    private func queryRecentSleepSafe(days: Int) async -> [SleepRecord] {
         guard let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return [] }
         let start = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
         let predicate = HKQuery.predicateForSamples(withStart: start, end: Date(), options: .strictStartDate)
         let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)
 
-        return try await withCheckedThrowingContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             let query = HKSampleQuery(sampleType: sleepType, predicate: predicate, limit: 300, sortDescriptors: [sort]) { _, results, _ in
                 let categorySamples = results as? [HKCategorySample] ?? []
                 let cal = Calendar.current
