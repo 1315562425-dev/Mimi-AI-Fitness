@@ -63,7 +63,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_IDENTITY=""
 
-      - name: Embed HealthKit Entitlements with ldid and Package IPA
+      - name: Sign App with Valid Ad-Hoc Entitlements and Package IPA
         working-directory: ios/MimiAIFitness
         run: |
           mkdir -p build/ipa/Payload
@@ -75,15 +75,11 @@ jobs:
           tr -d '\r' < Resources/MimiAIFitness.entitlements > build/clean.entitlements
           plutil -lint build/clean.entitlements
           cat build/clean.entitlements
-          codesign --remove-signature "$APP_DIR/$EXEC_NAME" || true
-          /usr/local/bin/ldid -S"$PWD/build/clean.entitlements" "$APP_DIR/$EXEC_NAME"
-          echo "=== Immediate ldid -e check ==="
-          /usr/local/bin/ldid -e "$APP_DIR/$EXEC_NAME"
-          echo "=== Immediate codesign -d --entitlements check ==="
-          codesign -d --entitlements :- "$APP_DIR/$EXEC_NAME" 2>&1 || true
+          # 使用 macOS codesign 进行 ad-hoc 签名并嵌入 XML + DER 双格式 Entitlements，确保 iOS 16.6 AMFI 与 TrollStore 均能识别
+          codesign --force --sign - --entitlements "$PWD/build/clean.entitlements" --timestamp=none "$APP_DIR"
           (cd build/ipa && zip -r ../MimiAIFitness-Final.ipa Payload)
 
-      - name: Verify Entitlements and Info.plist inside Final IPA
+      - name: Verify Entitlements, Info.plist, and HealthKit.framework inside Final IPA
         working-directory: ios/MimiAIFitness
         run: |
           rm -rf build/verify_ipa
@@ -99,15 +95,19 @@ jobs:
           echo "NSHealthShareUsageDescription: $HEALTH_DESC"
           test "$BUNDLE_ID" = "com.mimifitness.MimiAIFitness"
           test -n "$HEALTH_DESC"
-          echo "=== Mach-O Binary Info ==="
+          echo "=== Mach-O Binary & HealthKit.framework Link Check ==="
           file "$VERIFY_APP/$EXEC_NAME"
+          otool -L "$VERIFY_APP/$EXEC_NAME" | grep -i HealthKit
+          echo "=== codesign -d --entitlements (must have NO invalid blob warning) ==="
+          CODESIGN_ENTS=$(codesign -d --entitlements :- "$VERIFY_APP" 2>&1)
+          echo "$CODESIGN_ENTS"
+          echo "$CODESIGN_ENTS" | grep -q "com.apple.developer.healthkit"
+          ! echo "$CODESIGN_ENTS" | grep -qi "invalid entitlements blob"
           echo "=== ldid -e Embedded Entitlements ==="
           ENTS_OUTPUT=$(/usr/local/bin/ldid -e "$VERIFY_APP/$EXEC_NAME")
           echo "$ENTS_OUTPUT"
           echo "$ENTS_OUTPUT" | grep -q "com.apple.developer.healthkit"
           echo "$ENTS_OUTPUT" | grep -A1 "com.apple.developer.healthkit" | grep -q "<true/>"
-          echo "=== codesign -d --entitlements (read-only check) ==="
-          codesign -d --entitlements :- "$VERIFY_APP" 2>&1 || true
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4

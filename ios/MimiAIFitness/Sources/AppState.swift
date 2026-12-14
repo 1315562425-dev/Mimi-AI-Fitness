@@ -65,6 +65,7 @@ public final class AppState: ObservableObject {
     @Published public var offlineAlerts: [String] = []
 
     @Published public var isSyncingHealthKit = false
+    @Published public var healthKitDiagnostic = HealthKitDiagnosticReport.empty
     @Published public var statusBannerMessage: String?
 
     public init() {
@@ -78,6 +79,17 @@ public final class AppState: ObservableObject {
         }
         self.repository = FitnessRepository(db: database)
         self.priorityEngine = DataSourcePriorityEngine(repository: self.repository)
+        self.healthKitDiagnostic = HealthKitDiagnosticReport(
+            isHealthKitAvailable: healthKitService.isHealthDataAvailable,
+            isStoreInitialized: healthKitService.isHealthDataAvailable,
+            authPhase: healthKitService.isHealthDataAvailable ? .notRequested : .unavailable,
+            authExecuted: false,
+            authSuccess: nil,
+            authRawError: nil,
+            requestedTypeCount: 0,
+            requestedAt: nil,
+            metricResults: []
+        )
         reloadAll()
     }
 
@@ -167,6 +179,7 @@ public final class AppState: ObservableObject {
 
     public func syncHealthKit(showBanner: Bool = true) async {
         isSyncingHealthKit = true
+        healthKitDiagnostic.authPhase = healthKitService.isHealthDataAvailable ? .requesting : .unavailable
         if let idx = dataSources.firstIndex(where: { $0.sourceId == DataSourceID.appleHealth.rawValue }),
            dataSources[idx].connectionState != .disabled {
             dataSources[idx].connectionState = .syncing
@@ -175,6 +188,7 @@ public final class AppState: ObservableObject {
         do {
             let result = try await healthKitService.syncAll(repository: repository)
             let now = Date()
+            healthKitDiagnostic = result.diagnostic
 
             let hkInfo = DataSourceInfo(
                 sourceId: DataSourceID.appleHealth.rawValue,

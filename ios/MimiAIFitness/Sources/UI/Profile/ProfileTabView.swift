@@ -168,6 +168,49 @@ struct DataSourceCenterView: View {
                 }
             }
 
+            // 1.5 HealthKit 授权与顺序查询诊断
+            Section("HealthKit 授权与读取诊断（仅读取）") {
+                let diag = appState.healthKitDiagnostic
+                LabeledContent("HealthKit 是否可用", value: diag.isHealthKitAvailable ? "是" : "否")
+                LabeledContent("HKHealthStore 初始化", value: diag.isStoreInitialized ? "成功" : "未初始化")
+                LabeledContent("当前阶段状态", value: diag.authPhase.rawValue)
+                LabeledContent("授权请求是否执行", value: diag.authExecuted ? "已执行" : "未执行")
+                if let authSuccess = diag.authSuccess {
+                    LabeledContent("授权 completion 成功", value: authSuccess ? "是" : "否")
+                }
+                if diag.requestedTypeCount > 0 {
+                    LabeledContent("请求数据类型数量", value: "\(diag.requestedTypeCount) 类")
+                }
+                if let reqAt = diag.requestedAt {
+                    LabeledContent("请求时间", value: reqAt.formatted(date: .abbreviated, time: .standard))
+                }
+                if let rawErr = diag.authRawError {
+                    Text("授权原始错误：\(rawErr)")
+                        .font(.caption)
+                        .foregroundStyle(MimiTheme.accentCoral)
+                }
+
+                if !diag.metricResults.isEmpty {
+                    ForEach(diag.metricResults) { m in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(m.metricName).font(.caption.bold())
+                                Spacer()
+                                Text(m.statusText)
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(m.rawError != nil ? MimiTheme.accentCoral : (m.sampleCount > 0 ? MimiTheme.accentEmerald : .secondary))
+                            }
+                            Text("条数: \(m.sampleCount)\(m.latestValueText.map { " · 最新: \($0)" } ?? "")")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            if let err = m.rawError {
+                                Text("错误: \(err)").font(.caption2).foregroundStyle(MimiTheme.accentCoral)
+                            }
+                        }
+                    }
+                }
+            }
+
             // 2. 本地数据来源管理（不显示连接失败）
             Section("2. 本地数据来源管理") {
                 ForEach(localSources) { src in
@@ -247,6 +290,11 @@ struct DataSourceCenterView: View {
         }
         .sheet(isPresented: $showPrioritySheet) {
             MetricSourcePrioritySheet(metricType: selectedPriorityMetric)
+        }
+        .task {
+            if appState.healthKitDiagnostic.authPhase == .notRequested && appState.healthKitService.isHealthDataAvailable {
+                await appState.syncHealthKit(showBanner: false)
+            }
         }
     }
 
