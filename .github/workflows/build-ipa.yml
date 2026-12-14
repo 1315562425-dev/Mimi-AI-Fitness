@@ -74,9 +74,13 @@ jobs:
           ls -la "$APP_DIR/$EXEC_NAME"
           tr -d '\r' < Resources/MimiAIFitness.entitlements > build/clean.entitlements
           plutil -lint build/clean.entitlements
-          /usr/local/bin/ldid -Sbuild/clean.entitlements "$APP_DIR/$EXEC_NAME"
+          cat build/clean.entitlements
+          codesign --remove-signature "$APP_DIR/$EXEC_NAME" || true
+          /usr/local/bin/ldid -S"$PWD/build/clean.entitlements" "$APP_DIR/$EXEC_NAME"
           echo "=== Immediate ldid -e check ==="
           /usr/local/bin/ldid -e "$APP_DIR/$EXEC_NAME"
+          echo "=== Immediate codesign -d --entitlements check ==="
+          codesign -d --entitlements :- "$APP_DIR/$EXEC_NAME" 2>&1 || true
           (cd build/ipa && zip -r ../MimiAIFitness-Final.ipa Payload)
 
       - name: Verify Entitlements and Info.plist inside Final IPA
