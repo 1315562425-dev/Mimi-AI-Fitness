@@ -1,0 +1,288 @@
+import Foundation
+
+/// 系统支持的数据来源标识（注意：DeepSeek AI 为分析服务，严禁作为原始健康数据来源）
+public enum DataSourceID: String, Codable, CaseIterable, Identifiable, Sendable {
+    case appleHealth = "apple_health"
+    case appleWatch = "apple_watch"
+    case iPhone = "iphone"
+    case xiaomiScale = "xiaomi_scale"
+    case manualEntry = "manual_entry"
+    case visionOCR = "vision_ocr"
+    case otherDevice = "other_device"
+    case otherFitnessApp = "other_fitness_app"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .appleHealth: return "Apple Health"
+        case .appleWatch: return "Apple Watch"
+        case .iPhone: return "iPhone"
+        case .xiaomiScale: return "小米体脂秤"
+        case .manualEntry: return "手动录入"
+        case .visionOCR: return "图片 OCR 识别"
+        case .otherDevice: return "其他健康设备"
+        case .otherFitnessApp: return "其他健身 App"
+        }
+    }
+
+    public var systemIconName: String {
+        switch self {
+        case .appleHealth: return "heart.text.square.fill"
+        case .appleWatch: return "applewatch"
+        case .iPhone: return "iphone"
+        case .xiaomiScale: return "scalemass.fill"
+        case .manualEntry: return "square.and.pencil"
+        case .visionOCR: return "doc.text.viewfinder"
+        case .otherDevice: return "sensor.tag.radiowaves.forward.fill"
+        case .otherFitnessApp: return "figure.run.square.stack.fill"
+        }
+    }
+
+    public var defaultPriorityOrder: Int {
+        switch self {
+        case .xiaomiScale: return 0
+        case .appleHealth: return 1
+        case .appleWatch: return 2
+        case .iPhone: return 3
+        case .visionOCR: return 4
+        case .manualEntry: return 5
+        case .otherDevice: return 6
+        case .otherFitnessApp: return 7
+        }
+    }
+}
+
+public enum ImportMethod: String, Codable, CaseIterable, Sendable {
+    case healthKit = "healthkit"
+    case ocr = "vision_ocr"
+    case manual = "manual"
+    case fileImport = "file_import"
+    case aiEstimate = "ai_estimate"
+    case deviceSync = "device_sync"
+
+    public var displayName: String {
+        switch self {
+        case .healthKit: return "HealthKit 同步"
+        case .ocr: return "Vision OCR 识别"
+        case .manual: return "手动录入"
+        case .fileImport: return "文件导入"
+        case .aiEstimate: return "AI 估算"
+        case .deviceSync: return "设备同步"
+        }
+    }
+}
+
+public enum SyncStatus: String, Codable, Sendable {
+    case synced = "synced"
+    case pending = "pending"
+    case conflict = "conflict"
+    case failed = "failed"
+    case localOnly = "local_only"
+
+    public var displayName: String {
+        switch self {
+        case .synced: return "已同步"
+        case .pending: return "待同步"
+        case .conflict: return "存在冲突"
+        case .failed: return "同步失败"
+        case .localOnly: return "仅本地"
+        }
+    }
+}
+
+/// 数据来源连接状态
+public enum DataSourceConnectionState: String, Codable, CaseIterable, Sendable {
+    case connected = "connected"
+    case disconnected = "disconnected"
+    case awaitingAuthorization = "awaiting_authorization"
+    case syncing = "syncing"
+    case syncFailed = "sync_failed"
+    case disabled = "disabled"
+
+    public var displayName: String {
+        switch self {
+        case .connected: return "已连接"
+        case .disconnected: return "未连接"
+        case .awaitingAuthorization: return "等待授权"
+        case .syncing: return "同步中"
+        case .syncFailed: return "同步失败"
+        case .disabled: return "已停用"
+        }
+    }
+}
+
+/// 平台可真实确认的权限状态（严禁通过查询结果为空就断言用户拒绝读取权限）
+public enum PlatformPermissionState: String, Codable, Sendable {
+    case authorized = "authorized"
+    case notDetermined = "not_determined"
+    case denied = "denied"
+    case readStatusPrivate = "read_status_private"
+    case unavailable = "unavailable"
+    case localReady = "local_ready"
+
+    public var displayName: String {
+        switch self {
+        case .authorized: return "已授权"
+        case .notDetermined: return "未请求"
+        case .denied: return "已拒绝"
+        case .readStatusPrivate: return "受 iOS 隐私保护（以实际可读数据为准）"
+        case .unavailable: return "设备不支持"
+        case .localReady: return "本地可用"
+        }
+    }
+}
+
+/// 单条健康指标记录（含完整溯源字段）
+public struct MetricSample: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var metricType: BodyMetricType
+    public var value: Double
+    public var unit: String
+    public var measuredAt: Date
+    public var recordedAt: Date
+    public var sourceId: String
+    public var sourceName: String
+    public var deviceName: String
+    public var sourceRecordId: String
+    public var importMethod: ImportMethod
+    public var confidence: Double
+    public var isManual: Bool
+    public var isVerified: Bool
+    public var syncStatus: SyncStatus
+    public var deletedAt: Date?
+    public var notes: String?
+
+    public init(
+        id: String = UUID().uuidString,
+        metricType: BodyMetricType,
+        value: Double,
+        unit: String? = nil,
+        measuredAt: Date = Date(),
+        recordedAt: Date = Date(),
+        sourceId: String,
+        sourceName: String,
+        deviceName: String,
+        sourceRecordId: String? = nil,
+        importMethod: ImportMethod,
+        confidence: Double = 1.0,
+        isManual: Bool = false,
+        isVerified: Bool = true,
+        syncStatus: SyncStatus = .localOnly,
+        deletedAt: Date? = nil,
+        notes: String? = nil
+    ) {
+        self.id = id
+        self.metricType = metricType
+        self.value = value
+        self.unit = unit ?? metricType.unit
+        self.measuredAt = measuredAt
+        self.recordedAt = recordedAt
+        self.sourceId = sourceId
+        self.sourceName = sourceName
+        self.deviceName = deviceName
+        self.sourceRecordId = sourceRecordId ?? id
+        self.importMethod = importMethod
+        self.confidence = confidence
+        self.isManual = isManual
+        self.isVerified = isVerified
+        self.syncStatus = syncStatus
+        self.deletedAt = deletedAt
+        self.notes = notes
+    }
+}
+
+/// 数据来源详情（用于“我的 → 数据来源与权限”）
+public struct DataSourceInfo: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { sourceId }
+    public var sourceId: String
+    public var sourceName: String
+    public var deviceName: String
+    public var iconName: String
+    public var connectionState: DataSourceConnectionState
+    public var supportedMetrics: [BodyMetricType]
+    public var lastSyncAt: Date?
+    public var readPermission: PlatformPermissionState
+    public var writePermission: PlatformPermissionState
+    public var recordCount: Int
+    public var lastSyncMessage: String?
+
+    public init(
+        sourceId: String,
+        sourceName: String,
+        deviceName: String,
+        iconName: String,
+        connectionState: DataSourceConnectionState,
+        supportedMetrics: [BodyMetricType],
+        lastSyncAt: Date? = nil,
+        readPermission: PlatformPermissionState = .localReady,
+        writePermission: PlatformPermissionState = .unavailable,
+        recordCount: Int = 0,
+        lastSyncMessage: String? = nil
+    ) {
+        self.sourceId = sourceId
+        self.sourceName = sourceName
+        self.deviceName = deviceName
+        self.iconName = iconName
+        self.connectionState = connectionState
+        self.supportedMetrics = supportedMetrics
+        self.lastSyncAt = lastSyncAt
+        self.readPermission = readPermission
+        self.writePermission = writePermission
+        self.recordCount = recordCount
+        self.lastSyncMessage = lastSyncMessage
+    }
+}
+
+/// 单项指标独立的来源优先级配置
+public struct MetricSourcePreference: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { "\(metricType.rawValue)_\(sourceId)" }
+    public var metricType: BodyMetricType
+    public var sourceId: String
+    public var priorityOrder: Int
+    public var isEnabled: Bool
+
+    public init(
+        metricType: BodyMetricType,
+        sourceId: String,
+        priorityOrder: Int,
+        isEnabled: Bool = true
+    ) {
+        self.metricType = metricType
+        self.sourceId = sourceId
+        self.priorityOrder = priorityOrder
+        self.isEnabled = isEnabled
+    }
+}
+
+/// 数据修改审计记录（保留原始来源，记录人工修正）
+public struct DataEditAuditRecord: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var sampleId: String
+    public var metricType: BodyMetricType
+    public var previousValue: Double
+    public var newValue: Double
+    public var originalSourceId: String
+    public var editedAt: Date
+    public var reason: String?
+
+    public init(
+        id: String = UUID().uuidString,
+        sampleId: String,
+        metricType: BodyMetricType,
+        previousValue: Double,
+        newValue: Double,
+        originalSourceId: String,
+        editedAt: Date = Date(),
+        reason: String? = nil
+    ) {
+        self.id = id
+        self.sampleId = sampleId
+        self.metricType = metricType
+        self.previousValue = previousValue
+        self.newValue = newValue
+        self.originalSourceId = originalSourceId
+        self.editedAt = editedAt
+        self.reason = reason
+    }
+}

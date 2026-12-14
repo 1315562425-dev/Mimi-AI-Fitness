@@ -1,0 +1,613 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ProfileTabView: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("个人档案") {
+                    HStack {
+                        Image(systemName: "person.crop.circle.fill")
+                            .font(.largeTitle)
+                            .foregroundStyle(MimiTheme.accentCyan)
+                        VStack(alignment: .leading) {
+                            Text(appState.userProfile.name).font(.headline)
+                            Text("\(appState.userProfile.gender.rawValue) · \(appState.userProfile.age)岁 · \(String(format: "%.1f", appState.userProfile.heightCm))cm")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Section("核心管理中心") {
+                    NavigationLink {
+                        DataSourceCenterView()
+                    } label: {
+                        Label("数据来源与权限", systemImage: "externaldrive.connected.to.line.below.fill")
+                    }
+
+                    NavigationLink {
+                        AICoachView()
+                    } label: {
+                        Label("DeepSeek AI 私人教练", systemImage: "brain.head.profile")
+                    }
+
+                    NavigationLink {
+                        GoalsManagementView()
+                    } label: {
+                        Label("目标管理", systemImage: "target")
+                    }
+
+                    NavigationLink {
+                        HealthSafetyView()
+                    } label: {
+                        Label("健康安全与个性化限制", systemImage: "cross.case.fill")
+                    }
+
+                    NavigationLink {
+                        DataManagementView()
+                    } label: {
+                        Label("数据管理中心（备份 / 导出 / 回收站）", systemImage: "archivebox.fill")
+                    }
+                }
+
+                Section("架构与隐私说明") {
+                    Text("• 基础功能完全离线可用，所有健康数据默认保存在本机 SQLite 数据库。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("• DeepSeek AI 仅作为分析服务，绝不伪装为原始健康数据来源；调用前可预览发送摘要。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("我的")
+        }
+    }
+}
+
+// MARK: - Apple 健康式数据来源与权限管理中心
+
+struct DataSourceCenterView: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        List {
+            Section {
+                Text("参考 Apple 健康体验管理所有数据来源。咪咪仅管理自身的数据聚合与来源优先级，无法直接修改系统健康 App 内部排序；受 iOS 隐私限制，系统不向第三方暴露读取权限开关，以实际同步可用数据为准。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("已预留与管理的数据来源（共 \(appState.dataSources.count) 个）") {
+                ForEach(appState.dataSources) { src in
+                    NavigationLink {
+                        DataSourceDetailView(source: src)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: src.iconName)
+                                .font(.title2)
+                                .foregroundStyle(colorForState(src.connectionState))
+                                .frame(width: 34)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(src.sourceName).font(.headline)
+                                Text("\(src.deviceName) · \(src.recordCount) 条记录")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                if let lastSync = src.lastSyncAt {
+                                    Text("最近同步: \(lastSync.formatted(date: .abbreviated, time: .shortened))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Text(src.connectionState.displayName)
+                                .font(.caption.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(colorForState(src.connectionState).opacity(0.15))
+                                .foregroundStyle(colorForState(src.connectionState))
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("数据来源与权限")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("刷新") { appState.reloadAll() }
+            }
+        }
+    }
+
+    private func colorForState(_ state: DataSourceConnectionState) -> Color {
+        switch state {
+        case .connected: return MimiTheme.accentEmerald
+        case .disconnected: return .secondary
+        case .awaitingAuthorization: return MimiTheme.accentAmber
+        case .syncing: return MimiTheme.accentCyan
+        case .syncFailed: return MimiTheme.accentCoral
+        case .disabled: return .gray
+        }
+    }
+}
+
+struct DataSourceDetailView: View {
+    @EnvironmentObject private var appState: AppState
+    @State var source: DataSourceInfo
+
+    var body: some View {
+        Form {
+            Section("来源概览") {
+                LabeledContent("来源名称", value: source.sourceName)
+                LabeledContent("设备名称", value: source.deviceName)
+                LabeledContent("连接状态", value: source.connectionState.displayName)
+                LabeledContent("历史记录数", value: "\(source.recordCount) 条")
+                if let last = source.lastSyncAt {
+                    LabeledContent("最近同步", value: last.formatted(date: .abbreviated, time: .shortened))
+                }
+            }
+
+            Section("平台权限状态") {
+                LabeledContent("读取权限", value: source.readPermission.displayName)
+                LabeledContent("写入权限", value: source.writePermission.displayName)
+                if let msg = source.lastSyncMessage {
+                    Text(msg).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            Section("支持的数据类型") {
+                Text(source.supportedMetrics.map(\.displayName).joined(separator: "、"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("操作") {
+                if source.sourceId == DataSourceID.appleHealth.rawValue || source.sourceId == DataSourceID.appleWatch.rawValue {
+                    Button {
+                        Task {
+                            await appState.syncHealthKit()
+                            if let updated = appState.dataSources.first(where: { $0.sourceId == source.sourceId }) {
+                                source = updated
+                            }
+                        }
+                    } label: {
+                        Label("重新授权并同步 HealthKit", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
+
+                Button(source.connectionState == .disabled ? "重新启用来源" : "停用此来源（保留历史数据）") {
+                    var updated = source
+                    updated.connectionState = (source.connectionState == .disabled) ? .connected : .disabled
+                    try? appState.repository.saveDataSourceState(updated)
+                    source = updated
+                    appState.reloadAll()
+                }
+                .foregroundStyle(source.connectionState == .disabled ? MimiTheme.accentEmerald : MimiTheme.accentCoral)
+            }
+        }
+        .navigationTitle(source.sourceName)
+    }
+}
+
+// MARK: - DeepSeek AI 私人教练
+
+struct AICoachView: View {
+    @EnvironmentObject private var appState: AppState
+    @State private var apiKeyInput = ""
+    @State private var hasSavedKey = false
+    @State private var selectedCategory: AIInsightCategory = .bodyAnalysis
+    @State private var questionText = "今天应该练什么？"
+    @State private var showPayloadPreview = false
+    @State private var isLoading = false
+    @State private var latestError: String?
+
+    private let quickPrompts = [
+        "今天应该练什么？",
+        "我最近体脂下降了吗？",
+        "最近肌肉量有什么变化？",
+        "今天蛋白质还差多少？",
+        "最近训练有没有进步？",
+        "帮我调整下周计划。"
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                TechCard(title: "DeepSeek API Key（Keychain 加密保存）") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            SecureField("sk-...", text: $apiKeyInput)
+                                .textFieldStyle(.roundedBorder)
+                            Button("保存") {
+                                try? KeychainService.saveDeepSeekAPIKey(apiKeyInput)
+                                hasSavedKey = KeychainService.loadDeepSeekAPIKey() != nil
+                                apiKeyInput = ""
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        HStack {
+                            Text(hasSavedKey ? "状态：已安全保存在系统 Keychain" : "状态：未配置（配置后可使用在线 AI 分析）")
+                                .font(.caption)
+                                .foregroundStyle(hasSavedKey ? MimiTheme.accentEmerald : .secondary)
+                            Spacer()
+                            if hasSavedKey {
+                                Button("清除 Key", role: .destructive) {
+                                    KeychainService.deleteDeepSeekAPIKey()
+                                    hasSavedKey = false
+                                }
+                                .font(.caption)
+                            }
+                        }
+                    }
+                }
+
+                TechCard(title: "提问与报告生成") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Picker("分析类型", selection: $selectedCategory) {
+                            ForEach(AIInsightCategory.allCases, id: \.self) { c in
+                                Text(c.rawValue).tag(c)
+                            }
+                        }
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack {
+                                ForEach(quickPrompts, id: \.self) { prompt in
+                                    Button(prompt) { questionText = prompt }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                }
+                            }
+                        }
+
+                        TextField("输入您的问题或分析需求...", text: $questionText, axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+
+                        let preview = buildPreview()
+                        DisclosureGroup("发送前数据预览（共 \(preview.dataTypesIncluded.count) 类结构化摘要）", isExpanded: $showPayloadPreview) {
+                            Text(preview.structuredSummary)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 4)
+                        }
+                        .font(.caption)
+
+                        if let latestError {
+                            Text(latestError).font(.caption).foregroundStyle(MimiTheme.accentCoral)
+                        }
+
+                        Button {
+                            Task { await sendRequest(preview: preview) }
+                        } label: {
+                            HStack {
+                                if isLoading { ProgressView().padding(.trailing, 4) }
+                                Text(isLoading ? "DeepSeek 分析中..." : "发送给 DeepSeek AI 分析")
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(isLoading || questionText.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+
+                TechCard(title: "历史 AI 分析报告", subtitle: "\(appState.aiInsights.count) 条") {
+                    if appState.aiInsights.isEmpty {
+                        Text("暂无 AI 分析记录").font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(appState.aiInsights.prefix(10)) { item in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(item.category.rawValue).font(.caption.bold()).foregroundStyle(MimiTheme.accentCyan)
+                                    Spacer()
+                                    Text(item.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text("问：\(item.userPrompt)").font(.caption.bold())
+                                Text(item.responseContent).font(.subheadline)
+                            }
+                            Divider()
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(MimiTheme.pageBackground)
+        .navigationTitle("DeepSeek AI 教练")
+        .onAppear {
+            hasSavedKey = KeychainService.loadDeepSeekAPIKey() != nil
+        }
+    }
+
+    private func buildPreview() -> AIPayloadContext {
+        appState.deepSeekService.buildContextPreview(
+            profile: appState.userProfile,
+            safety: appState.healthSafety,
+            bodySummaries: appState.metricSummaries,
+            recentWorkouts: appState.workoutSessions,
+            todayNutrition: appState.todayNutritionSummary,
+            nutritionTarget: appState.nutritionTarget,
+            latestSleep: appState.sleepRecords.first,
+            recentActivities: appState.dailyActivities
+        )
+    }
+
+    private func sendRequest(preview: AIPayloadContext) async {
+        guard let key = KeychainService.loadDeepSeekAPIKey() else {
+            latestError = DeepSeekError.missingAPIKey.localizedDescription
+            return
+        }
+        isLoading = true
+        latestError = nil
+        defer { isLoading = false }
+        do {
+            let reply = try await appState.deepSeekService.askDeepSeek(
+                apiKey: key,
+                category: selectedCategory,
+                userQuestion: questionText,
+                context: preview
+            )
+            let record = AIInsightRecord(
+                category: selectedCategory,
+                userPrompt: questionText,
+                payloadSummary: preview.dataTypesIncluded.joined(separator: "、"),
+                responseContent: reply
+            )
+            try? appState.repository.saveDocument(record, collection: "ai_insights", id: record.id, updatedAt: record.createdAt)
+            appState.reloadAll()
+        } catch {
+            latestError = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - 目标管理
+
+struct GoalsManagementView: View {
+    @EnvironmentObject private var appState: AppState
+    @State private var showAddGoal = false
+    @State private var selectedMetric: BodyMetricType = .weight
+    @State private var targetValueText = ""
+    @State private var stageValueText = ""
+
+    private let goalMetrics: [BodyMetricType] = [.weight, .bodyFatPercent, .waistCircumference, .skeletalMuscleMass, .muscleMass]
+
+    var body: some View {
+        List {
+            if let warning = DeepSeekAIService.validateGoalCombination(goals: appState.goals, currentSummaries: appState.metricSummaries) {
+                Section {
+                    Text(warning).font(.caption).foregroundStyle(MimiTheme.accentCoral)
+                }
+            }
+
+            Section("当前目标") {
+                if appState.goals.isEmpty {
+                    Text("暂未设置目标").foregroundStyle(.secondary)
+                } else {
+                    ForEach(appState.goals) { g in
+                        let cur = appState.metricSummaries[g.metricType]?.currentSample?.value
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(g.metricType.displayName).font(.headline)
+                                Spacer()
+                                Text("目标: \(g.metricType.formatted(g.targetValue))")
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(MimiTheme.accentCyan)
+                            }
+                            Text("当前: \(cur.map { g.metricType.formatted($0) } ?? "--")\(g.stageTargetValue.map { " · 阶段目标: \(g.metricType.formatted($0))" } ?? "")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .onDelete { offsets in
+                        for idx in offsets {
+                            let g = appState.goals[idx]
+                            try? appState.repository.deleteDocument(collection: "goals", id: g.id)
+                        }
+                        appState.reloadAll()
+                    }
+                }
+            }
+        }
+        .navigationTitle("目标管理")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("添加目标") { showAddGoal = true }
+            }
+        }
+        .alert("设定新目标", isPresented: $showAddGoal) {
+            TextField("最终目标数值", text: $targetValueText).keyboardType(.decimalPad)
+            TextField("阶段目标数值（选填）", text: $stageValueText).keyboardType(.decimalPad)
+            Button("保存") {
+                if let target = Double(targetValueText) {
+                    let g = FitnessGoal(
+                        metricType: selectedMetric,
+                        startValue: appState.metricSummaries[selectedMetric]?.currentSample?.value,
+                        stageTargetValue: Double(stageValueText),
+                        targetValue: target
+                    )
+                    try? appState.repository.saveDocument(g, collection: "goals", id: g.id, updatedAt: g.createdAt)
+                    appState.reloadAll()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("当前将设置「\(selectedMetric.displayName)」目标（可在列表外切换或先选择指标）。")
+        }
+    }
+}
+
+// MARK: - 健康安全与个性化限制
+
+struct HealthSafetyView: View {
+    @EnvironmentObject private var appState: AppState
+    @State private var draft = HealthSafetyProfile()
+    @State private var savedNotice = false
+
+    var body: some View {
+        Form {
+            Section {
+                Text("AI 生成训练、饮食和恢复建议时将强制遵守以下健康限制。软件不进行任何疾病诊断，如存在明确症状请及时就医。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("健康风险标注") {
+                Toggle("心率异常", isOn: $draft.hasHeartRateAbnormality)
+                Toggle("睡眠呼吸问题", isOn: $draft.hasSleepApnea)
+                Toggle("血糖异常", isOn: $draft.hasBloodSugarAbnormality)
+                Toggle("肾脏相关问题", isOn: $draft.hasKidneyIssue)
+                Toggle("关节或脊柱损伤", isOn: $draft.hasJointOrSpineInjury)
+            }
+
+            Section("特殊饮食限制与补充说明") {
+                TextField("饮食忌口（如：乳糖不耐受、低嘌呤等）", text: $draft.dietaryRestrictions, axis: .vertical)
+                TextField("其他健康注意事项", text: $draft.medicalNotes, axis: .vertical)
+            }
+
+            Section {
+                Button("保存健康安全设置") {
+                    draft.updatedAt = Date()
+                    try? appState.repository.saveDocument(draft, collection: "singleton", id: "health_safety")
+                    appState.reloadAll()
+                    savedNotice = true
+                }
+                if savedNotice {
+                    Text("已保存，AI 教练已同步最新安全限制。").font(.caption).foregroundStyle(MimiTheme.accentEmerald)
+                }
+            }
+        }
+        .navigationTitle("健康安全限制")
+        .onAppear { draft = appState.healthSafety }
+    }
+}
+
+// MARK: - 数据管理中心（存储统计 / JSON 备份恢复 / CSV 导出 / 回收站）
+
+struct DataManagementView: View {
+    @EnvironmentObject private var appState: AppState
+    @State private var stats: StorageStats?
+    @State private var deletedSamples: [MetricSample] = []
+    @State private var jsonExportURL: URL?
+    @State private var csvExportURL: URL?
+    @State private var showJSONImporter = false
+    @State private var statusMessage: String?
+
+    var body: some View {
+        List {
+            if let stats {
+                Section("本地存储统计") {
+                    LabeledContent("SQLite 数据库", value: ByteCountFormatter.string(fromByteCount: stats.databaseBytes, countStyle: .file))
+                    LabeledContent("进化照片占用", value: ByteCountFormatter.string(fromByteCount: stats.photoBytes, countStyle: .file))
+                    LabeledContent("体脂秤完整记录", value: "\(stats.bodyCompositionCount) 条")
+                    LabeledContent("指标时间序列样本", value: "\(stats.metricSampleCount) 条")
+                    LabeledContent("训练 / 饮食 / 睡眠", value: "\(stats.workoutSessionCount) / \(stats.mealLogCount) / \(stats.sleepRecordCount)")
+                    LabeledContent("回收站待恢复", value: "\(stats.deletedSampleCount) 条")
+                }
+            }
+
+            Section("备份与导出") {
+                Button("生成完整 JSON 备份") {
+                    do {
+                        let data = try appState.repository.exportFullBackupJSON()
+                        let url = FileManager.default.temporaryDirectory.appendingPathComponent("MimiAIFitness_Backup.json")
+                        try data.write(to: url)
+                        jsonExportURL = url
+                        statusMessage = "已生成 JSON 完整备份，可点击下方分享保存。"
+                    } catch {
+                        statusMessage = "备份失败: \(error.localizedDescription)"
+                    }
+                }
+                if let jsonExportURL {
+                    ShareLink(item: jsonExportURL) {
+                        Label("导出 / 分享 JSON 备份文件", systemImage: "square.and.arrow.up")
+                    }
+                }
+
+                Button("生成指标 CSV 表格") {
+                    do {
+                        let csv = try appState.repository.exportMetricsCSV()
+                        let url = FileManager.default.temporaryDirectory.appendingPathComponent("MimiAIFitness_Metrics.csv")
+                        try csv.write(to: url, atomically: true, encoding: .utf8)
+                        csvExportURL = url
+                        statusMessage = "已生成 CSV 文件。"
+                    } catch {
+                        statusMessage = "CSV 导出失败: \(error.localizedDescription)"
+                    }
+                }
+                if let csvExportURL {
+                    ShareLink(item: csvExportURL) {
+                        Label("导出 / 分享 CSV 文件", systemImage: "tablecells")
+                    }
+                }
+
+                Button("从 JSON 备份恢复数据") {
+                    showJSONImporter = true
+                }
+            }
+
+            if let statusMessage {
+                Section {
+                    Text(statusMessage).font(.caption).foregroundStyle(MimiTheme.accentCyan)
+                }
+            }
+
+            Section("回收站（支持恢复或彻底删除）") {
+                if deletedSamples.isEmpty {
+                    Text("回收站为空").foregroundStyle(.secondary)
+                } else {
+                    ForEach(deletedSamples) { sample in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text("\(sample.metricType.displayName): \(sample.metricType.formatted(sample.value))")
+                                    .font(.subheadline.bold())
+                                Text("\(sample.sourceName) · \(sample.measuredAt.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("恢复") {
+                                try? appState.repository.restoreSample(id: sample.id)
+                                refresh()
+                                appState.reloadAll()
+                            }
+                            .buttonStyle(.bordered)
+                            Button("彻底删除", role: .destructive) {
+                                try? appState.repository.permanentlyDeleteSample(id: sample.id)
+                                refresh()
+                                appState.reloadAll()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("数据管理中心")
+        .onAppear { refresh() }
+        .fileImporter(isPresented: $showJSONImporter, allowedContentTypes: [.json]) { result in
+            if case .success(let url) = result {
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url) {
+                    do {
+                        try appState.repository.importFullBackupJSON(data)
+                        appState.reloadAll()
+                        refresh()
+                        statusMessage = "JSON 备份恢复成功！"
+                    } catch {
+                        statusMessage = "恢复失败: \(error.localizedDescription)"
+                    }
+                }
+            }
+        }
+    }
+
+    private func refresh() {
+        stats = try? appState.repository.storageStats(photoDirectory: EvolutionPhotoStore.directoryURL())
+        deletedSamples = (try? appState.repository.fetchDeletedSamples()) ?? []
+    }
+}

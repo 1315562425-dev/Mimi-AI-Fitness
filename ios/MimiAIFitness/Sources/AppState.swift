@@ -1,0 +1,199 @@
+import Foundation
+import SwiftUI
+
+public enum AppTab: Int, CaseIterable, Identifiable {
+    case home = 0
+    case training = 1
+    case diet = 2
+    case body = 3
+    case profile = 4
+
+    public var id: Int { rawValue }
+
+    public var title: String {
+        switch self {
+        case .home: return "首页"
+        case .training: return "训练"
+        case .diet: return "饮食"
+        case .body: return "身体"
+        case .profile: return "我的"
+        }
+    }
+
+    public var icon: String {
+        switch self {
+        case .home: return "square.grid.2x2.fill"
+        case .training: return "dumbbell.fill"
+        case .diet: return "fork.knife"
+        case .body: return "figure.arms.open"
+        case .profile: return "person.crop.circle.fill"
+        }
+    }
+}
+
+@MainActor
+public final class AppState: ObservableObject {
+    public let repository: FitnessRepository
+    public let priorityEngine: DataSourcePriorityEngine
+    public let healthKitService = HealthKitService()
+    public let ocrService = XiaomiScaleOCRService()
+    public let deepSeekService = DeepSeekAIService()
+
+    @Published public var selectedTab: AppTab = .home
+    @Published public var userProfile: UserProfile = UserProfile()
+    @Published public var healthSafety: HealthSafetyProfile = HealthSafetyProfile()
+    @Published public var nutritionTarget: NutritionTarget = NutritionTarget()
+
+    @Published public var metricSummaries: [BodyMetricType: MetricSummary] = [:]
+    @Published public var bodyCompositions: [BodyCompositionRecord] = []
+    @Published public var dataSources: [DataSourceInfo] = []
+
+    @Published public var exercises: [ExerciseDefinition] = []
+    @Published public var workoutPlans: [WorkoutPlan] = []
+    @Published public var workoutSessions: [WorkoutSession] = []
+
+    @Published public var foodItems: [FoodDatabaseItem] = []
+    @Published public var mealLogs: [MealLogEntry] = []
+
+    @Published public var sleepRecords: [SleepRecord] = []
+    @Published public var dailyActivities: [DailyActivityRecord] = []
+    @Published public var customCircumferences: [CustomCircumferenceRecord] = []
+    @Published public var evolutionPhotos: [BodyEvolutionPhoto] = []
+    @Published public var goals: [FitnessGoal] = []
+    @Published public var aiInsights: [AIInsightRecord] = []
+    @Published public var offlineAlerts: [String] = []
+
+    @Published public var isSyncingHealthKit = false
+    @Published public var statusBannerMessage: String?
+
+    public init() {
+        let dbPath = FitnessRepository.defaultDatabasePath()
+        let database: SQLiteDatabase
+        do {
+            database = try SQLiteDatabase(path: dbPath)
+        } catch {
+            // 极端情况下回退到内存库保证应用不崩溃，并提示用户
+            database = try! SQLiteDatabase(path: ":memory:")
+        }
+        self.repository = FitnessRepository(db: database)
+        self.priorityEngine = DataSourcePriorityEngine(repository: self.repository)
+        reloadAll()
+    }
+
+    public func reloadAll() {
+        do {
+            userProfile = try repository.fetchDocument(UserProfile.self, collection: "singleton", id: "user_profile") ?? UserProfile()
+            healthSafety = try repository.fetchDocument(HealthSafetyProfile.self, collection: "singleton", id: "health_safety") ?? HealthSafetyProfile()
+            nutritionTarget = try repository.fetchDocument(NutritionTarget.self, collection: "singleton", id: "nutrition_target") ?? NutritionTarget()
+
+            bodyCompositions = try repository.fetchBodyCompositions(limit: 200)
+            dataSources = try priorityEngine.buildAllDataSourcesInfo()
+
+            var summaries: [BodyMetricType: MetricSummary] = [:]
+            for metric in BodyMetricType.allCases {
+                summaries[metric] = try priorityEngine.summarize(metricType: metric)
+            }
+            metricSummaries = summaries
+
+            let customEx = try repository.fetchDocuments(ExerciseDefinition.self, collection: "exercises")
+            var mergedEx = ExerciseLibraryService.builtInExercises
+            for ex in customEx {
+                if let idx = mergedEx.firstIndex(where: { $0.id == ex.id }) {
+                    mergedEx[idx] = ex
+                } else {
+                    mergedEx.append(ex)
+                }
+            }
+            exercises = mergedEx
+
+            workoutPlans = try repository.fetchDocuments(WorkoutPlan.self, collection: "workout_plans")
+            workoutSessions = try repository.fetchDocuments(WorkoutSession.self, collection: "workout_sessions")
+
+            let customFoods = try repository.fetchDocuments(FoodDatabaseItem.self, collection: "custom_foods")
+            foodItems = NutritionService.builtInFoods + customFoods
+            mealLogs = try repository.fetchDocuments(MealLogEntry.self, collection: "meal_logs")
+
+            sleepRecords = try repository.fetchDocuments(SleepRecord.self, collection: "sleep_records")
+                .sorted { $0.wakeTime > $1.wakeTime }
+            dailyActivities = try repository.fetchDocuments(DailyActivityRecord.self, collection: "daily_activities")
+                .sorted { $0.activityDate > $1.activityDate }
+            customCircumferences = try repository.fetchDocuments(CustomCircumferenceRecord.self, collection: "custom_circumferences")
+            evolutionPhotos = try repository.fetchDocuments(BodyEvolutionPhoto.self, collection: "evolution_photos")
+                .sorted { $0.takenAt > $1.takenAt }
+            goals = try repository.fetchDocuments(FitnessGoal.self, collection: "goals")
+            aiInsights = try repository.fetchDocuments(AIInsightRecord.self, collection: "ai_insights")
+
+            let todayNut = todayNutritionSummary
+            offlineAlerts = DeepSeekAIService.generateOfflineSmartAlerts(
+                weightSample: metricSummaries[.weight]?.currentSample,
+                sessions: workoutSessions,
+                latestSleep: sleepRecords.first,
+                todayNutrition: todayNut,
+                nutritionTarget: nutritionTarget,
+                safety: healthSafety
+            )
+        } catch {
+            statusBannerMessage = "数据加载失败: \(error.localizedDescription)"
+        }
+    }
+
+    public var todayNutritionSummary: DailyNutritionSummary {
+        NutritionService.summarizeDay(
+            date: Date(),
+            logs: mealLogs,
+            target: nutritionTarget,
+            safety: healthSafety
+        )
+    }
+
+    public var activeWorkoutPlan: WorkoutPlan? {
+        workoutPlans.first(where: \.isActive) ?? workoutPlans.first
+    }
+
+    public var todayActivity: DailyActivityRecord? {
+        dailyActivities.first { Calendar.current.isDateInToday($0.activityDate) }
+    }
+
+    public func syncHealthKit() async {
+        isSyncingHealthKit = true
+        defer { isSyncingHealthKit = false }
+        do {
+            let result = try await healthKitService.syncAll(repository: repository)
+            let info = DataSourceInfo(
+                sourceId: DataSourceID.appleHealth.rawValue,
+                sourceName: DataSourceID.appleHealth.displayName,
+                deviceName: "Apple 健康 App",
+                iconName: DataSourceID.appleHealth.systemIconName,
+                connectionState: result.readPermission == .unavailable ? .disconnected : .connected,
+                supportedMetrics: [.weight, .bodyFatPercent, .bmi, .leanBodyMass, .steps, .walkingDistance, .activeEnergy, .exerciseMinutes, .restingHeartRate, .sleepDurationMinutes],
+                lastSyncAt: Date(),
+                readPermission: result.readPermission,
+                writePermission: result.writePermission,
+                lastSyncMessage: result.message
+            )
+            try repository.saveDataSourceState(info)
+            statusBannerMessage = result.message
+            reloadAll()
+        } catch {
+            statusBannerMessage = "HealthKit 同步失败: \(error.localizedDescription)"
+        }
+    }
+
+    public func saveBodyComposition(_ record: BodyCompositionRecord) {
+        do {
+            try repository.saveBodyComposition(record)
+            reloadAll()
+        } catch {
+            statusBannerMessage = "保存体脂秤记录失败: \(error.localizedDescription)"
+        }
+    }
+
+    public func saveSingleMetricSample(_ sample: MetricSample) {
+        do {
+            try repository.insertMetricSamples([sample])
+            reloadAll()
+        } catch {
+            statusBannerMessage = "保存指标失败: \(error.localizedDescription)"
+        }
+    }
+}

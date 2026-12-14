@@ -1,0 +1,13 @@
+# Xcode & Swift
+.DS_Store
+*.xcodeproj
+!ios/MimiAIFitness/project.yml
+ios/MimiAIFitness/.build/
+ios/MimiAIFitness/build/
+DerivedData/
+*.ipa
+*.xcarchive
+
+# Logs & local scratch
+*.log
+.swiftpm/
