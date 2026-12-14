@@ -1,9 +1,6 @@
 import Foundation
 import CryptoKit
 import Security
-#if canImport(LocalAuthentication)
-import LocalAuthentication
-#endif
 
 public enum PrivateVaultError: LocalizedError {
     case keyGenerationFailed
@@ -188,29 +185,6 @@ public final class PrivateVaultCrypto: @unchecked Sendable {
             data = Data(SHA256.hash(data: data))
         }
         return data
-    }
-
-    // MARK: - Face ID / Touch ID 身份验证
-
-    public func authenticateWithBiometrics() async -> Result<Void, PrivateVaultError> {
-        #if canImport(LocalAuthentication)
-        let context = LAContext()
-        var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
-            return .failure(.biometricUnavailable(error?.localizedDescription ?? "当前设备未开启或不支持 Face ID / 生物识别"))
-        }
-        return await withCheckedContinuation { continuation in
-            context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "解锁您的男性私密健康档案") { success, evalError in
-                if success {
-                    continuation.resume(returning: .success(()))
-                } else {
-                    continuation.resume(returning: .failure(.biometricUnavailable(evalError?.localizedDescription ?? "生物识别验证未通过")))
-                }
-            }
-        }
-        #else
-        return .failure(.biometricUnavailable("当前环境不支持 LocalAuthentication"))
-        #endif
     }
 
     // MARK: - 私密照片独立加密目录（绝不进入系统照片图库）
