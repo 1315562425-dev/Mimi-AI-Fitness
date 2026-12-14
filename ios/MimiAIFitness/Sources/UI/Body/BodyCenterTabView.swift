@@ -43,7 +43,7 @@ struct BodyCenterTabView: View {
                                         Text("男性私密健康档案")
                                             .font(.headline)
                                             .foregroundStyle(.primary)
-                                        Text("独立密码 / Face ID 解锁 · AES-GCM 加密保险库")
+                                        Text("AES-GCM 本地加密保存 · 隐私保护")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }

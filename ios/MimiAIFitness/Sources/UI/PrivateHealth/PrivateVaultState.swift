@@ -25,8 +25,11 @@ public final class PrivateVaultState: ObservableObject {
 
     public init(db: SQLiteDatabase) {
         self.repository = PrivateHealthRepository(db: db)
-        self.hasPasscode = repository.crypto.hasPasscode()
+        self.hasPasscode = false
         self.profile = repository.loadProfile()
+        self.isUnlocked = true
+        self.lastUnlockedAt = Date()
+        reloadDecryptedData()
     }
 
     public func unlockWithPasscode(_ code: String) -> Bool {

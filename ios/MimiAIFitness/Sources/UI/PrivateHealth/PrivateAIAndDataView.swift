@@ -182,7 +182,6 @@ struct PrivateTrendsAndBodyView: View {
 struct PrivateDataManagementView: View {
     @EnvironmentObject private var vaultState: PrivateVaultState
 
-    @State private var newPasscode = ""
     @State private var backupPassword = ""
     @State private var restorePassword = ""
     @State private var exportedURL: URL?
@@ -195,48 +194,6 @@ struct PrivateDataManagementView: View {
 
     var body: some View {
         Form {
-            Section("保险库安全与自动锁定") {
-                Toggle("允许 Face ID / 生物识别解锁", isOn: Binding(
-                    get: { vaultState.profile.isFaceIDEnabled },
-                    set: { val in
-                        var p = vaultState.profile
-                        p.isFaceIDEnabled = val
-                        try? vaultState.repository.saveProfile(p)
-                        vaultState.reloadDecryptedData()
-                    }
-                ))
-
-                Picker("自动锁定时间", selection: Binding(
-                    get: { vaultState.profile.autoLockSeconds },
-                    set: { val in
-                        var p = vaultState.profile
-                        p.autoLockSeconds = val
-                        try? vaultState.repository.saveProfile(p)
-                        vaultState.reloadDecryptedData()
-                    }
-                )) {
-                    Text("30 秒").tag(30)
-                    Text("1 分钟").tag(60)
-                    Text("3 分钟").tag(180)
-                    Text("5 分钟").tag(300)
-                }
-
-                HStack {
-                    SecureField("修改独立密码（至少4位）", text: $newPasscode)
-                        .keyboardType(.numberPad)
-                    Button("更新") {
-                        let trimmed = newPasscode.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard trimmed.count >= 4 else {
-                            statusMsg = "密码至少需要 4 位"
-                            return
-                        }
-                        try? vaultState.repository.crypto.setPasscode(trimmed)
-                        newPasscode = ""
-                        statusMsg = "独立密码已更新"
-                    }
-                }
-            }
-
             Section("独立加密备份（使用独立密码 + SHA256 完整性校验）") {
                 SecureField("设置备份加密密码", text: $backupPassword)
                 Button("导出全量私密加密备份（含加密照片）") {

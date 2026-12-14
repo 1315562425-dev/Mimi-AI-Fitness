@@ -5,25 +5,17 @@ struct PrivateHealthEntryView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var vaultState: PrivateVaultState
 
-    @State private var passcodeInput = ""
-    @State private var confirmPasscodeInput = ""
-    @State private var authError: String?
-
     init(db: SQLiteDatabase) {
         _vaultState = StateObject(wrappedValue: PrivateVaultState(db: db))
     }
 
     var body: some View {
         ZStack {
-            if vaultState.isUnlocked {
-                PrivateHealthHomeView()
-                    .environmentObject(vaultState)
-            } else {
-                lockScreen
-            }
+            PrivateHealthHomeView()
+                .environmentObject(vaultState)
 
             // 切后台或非活跃状态时自动遮挡私密页面
-            if scenePhase != .active && vaultState.isUnlocked {
+            if scenePhase != .active {
                 ZStack {
                     Color(UIColor.systemBackground).ignoresSafeArea()
                     VStack(spacing: 12) {
@@ -38,15 +30,8 @@ struct PrivateHealthEntryView: View {
         }
         .navigationTitle("男性私密健康档案")
         .navigationBarTitleDisplayMode(.inline)
-        .onDisappear {
-            vaultState.lock()
-        }
-        .onChange(of: scenePhase) { newPhase in
-            if newPhase == .background {
-                vaultState.lock()
-            } else if newPhase == .active {
-                vaultState.checkAutoLockOnForeground()
-            }
+        .onAppear {
+            vaultState.reloadDecryptedData()
         }
     }
 
@@ -241,7 +226,7 @@ struct PrivateHealthHomeView: View {
 
                 navCard(
                     title: "10. 私密数据安全、提醒与加密备份",
-                    subtitle: "独立密码/Face ID、中性提醒、独立加密备份与回收站",
+                    subtitle: "中性提醒、独立加密备份与私密回收站",
                     icon: "lock.doc.fill",
                     color: MimiTheme.accentAmber
                 ) {
@@ -251,15 +236,6 @@ struct PrivateHealthHomeView: View {
             .padding(16)
         }
         .background(MimiTheme.pageBackground)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    vaultState.lock()
-                } label: {
-                    Label("立即锁定", systemImage: "lock.fill")
-                }
-            }
-        }
     }
 
     private func navCard<Dest: View>(title: String, subtitle: String, icon: String, color: Color, @ViewBuilder destination: () -> Dest) -> some View {
