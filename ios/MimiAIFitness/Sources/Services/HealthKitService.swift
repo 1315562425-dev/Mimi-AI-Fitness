@@ -169,9 +169,9 @@ public final class HealthKitService: @unchecked Sendable {
                 metricType: .steps,
                 value: steps,
                 measuredAt: Date(),
-                sourceId: DataSourceID.iPhone.rawValue,
-                sourceName: "iPhone / Apple Health",
-                deviceName: "通过 iPhone HealthKit 获取",
+                sourceId: DataSourceID.appleHealth.rawValue,
+                sourceName: "Apple 健康 (iPhone)",
+                deviceName: "通过 Apple 健康获取",
                 sourceRecordId: "hk_steps_\(dayKey)",
                 importMethod: .healthKit
             ))
@@ -182,9 +182,9 @@ public final class HealthKitService: @unchecked Sendable {
                 metricType: .walkingDistance,
                 value: distanceMeters / 1000.0,
                 measuredAt: Date(),
-                sourceId: DataSourceID.iPhone.rawValue,
-                sourceName: "iPhone / Apple Health",
-                deviceName: "通过 iPhone HealthKit 获取",
+                sourceId: DataSourceID.appleHealth.rawValue,
+                sourceName: "Apple 健康 (iPhone)",
+                deviceName: "通过 Apple 健康获取",
                 sourceRecordId: "hk_dist_\(dayKey)",
                 importMethod: .healthKit
             ))
@@ -196,8 +196,8 @@ public final class HealthKitService: @unchecked Sendable {
                 value: activeEnergy,
                 measuredAt: Date(),
                 sourceId: DataSourceID.appleHealth.rawValue,
-                sourceName: "Apple Health",
-                deviceName: "iPhone / Apple Watch",
+                sourceName: "Apple 健康",
+                deviceName: "通过 Apple 健康获取",
                 sourceRecordId: "hk_energy_\(dayKey)",
                 importMethod: .healthKit
             ))
@@ -209,8 +209,8 @@ public final class HealthKitService: @unchecked Sendable {
                 value: basalEnergy,
                 measuredAt: Date(),
                 sourceId: DataSourceID.appleHealth.rawValue,
-                sourceName: "Apple Health",
-                deviceName: "iPhone / Apple Watch",
+                sourceName: "Apple 健康",
+                deviceName: "通过 Apple 健康获取",
                 sourceRecordId: "hk_basal_\(dayKey)",
                 importMethod: .healthKit
             ))
@@ -222,8 +222,8 @@ public final class HealthKitService: @unchecked Sendable {
                 value: exerciseMin,
                 measuredAt: Date(),
                 sourceId: DataSourceID.appleHealth.rawValue,
-                sourceName: "Apple Health",
-                deviceName: "iPhone / Apple Watch",
+                sourceName: "Apple 健康",
+                deviceName: "通过 Apple 健康获取",
                 sourceRecordId: "hk_exmin_\(dayKey)",
                 importMethod: .healthKit
             ))
@@ -238,9 +238,9 @@ public final class HealthKitService: @unchecked Sendable {
                 metricType: .sleepDurationMinutes,
                 value: Double(sr.totalMinutes),
                 measuredAt: sr.wakeTime,
-                sourceId: sr.sourceId,
-                sourceName: "Apple Watch / HealthKit",
-                deviceName: "通过 iPhone HealthKit 获取",
+                sourceId: DataSourceID.appleHealth.rawValue,
+                sourceName: "Apple 健康 (睡眠)",
+                deviceName: "通过 Apple 健康获取",
                 sourceRecordId: "hk_sleep_min_\(sr.id)",
                 importMethod: .healthKit
             ))
@@ -264,8 +264,6 @@ public final class HealthKitService: @unchecked Sendable {
             activities.append(act)
         }
 
-        let watchReadCount = samplesToInsert.filter { $0.sourceId == DataSourceID.appleWatch.rawValue }.count
-        let iPhoneReadCount = samplesToInsert.filter { $0.sourceId == DataSourceID.iPhone.rawValue }.count
         let totalRead = samplesToInsert.count
 
         // 严格区分：同步成功 / 暂无数据 / 部分可用 / 同步失败
@@ -273,24 +271,24 @@ public final class HealthKitService: @unchecked Sendable {
         let msg: String
         if !failedTypes.isEmpty && succeededTypeCount == 0 {
             state = .syncFailed
-            msg = "HealthKit 读取失败: \(failedTypes.joined(separator: "; "))"
+            msg = "Apple 健康读取失败: \(failedTypes.joined(separator: "; "))"
         } else if !failedTypes.isEmpty {
             state = .partiallyAvailable
             msg = "部分数据类型同步成功（共读取 \(totalRead) 条，新增 \(inserted) 条），部分受限或失败: \(failedTypes.prefix(2).joined(separator: "; "))"
         } else if totalRead > 0 {
             state = .syncSucceeded
-            msg = "同步成功：共读取 \(totalRead) 条健康记录，其中新增入库 \(inserted) 条（含 Apple Watch \(watchReadCount) 条）。"
+            msg = "同步成功：通过 Apple 健康读取 \(totalRead) 条记录，其中新增入库 \(inserted) 条。"
         } else {
             state = .noData
-            msg = "已连接 HealthKit，但当前暂无可读健康数据（可能是健康 App 尚未产生记录，或系统设置中尚未开启对应类别读取权限）。"
+            msg = "已连接 Apple 健康，但当前暂无可读健康数据（可能是健康 App 尚未产生记录，或系统设置中尚未开启对应类别读取权限）。"
         }
 
         return HealthKitSyncResult(
             connectionState: state,
             totalReadCount: totalRead,
             newlyInsertedCount: inserted,
-            watchReadCount: watchReadCount,
-            iPhoneReadCount: iPhoneReadCount,
+            watchReadCount: 0,
+            iPhoneReadCount: 0,
             sleepRecords: sleepRecords,
             dailyActivities: activities,
             readPermission: perms.read,
@@ -340,18 +338,14 @@ public final class HealthKitService: @unchecked Sendable {
                 let samples = (results as? [HKQuantitySample] ?? []).map { hkSample -> MetricSample in
                     let rawSourceName = hkSample.sourceRevision.source.name
                     let deviceModel = hkSample.device?.name ?? rawSourceName
-                    let isWatch = deviceModel.localizedCaseInsensitiveContains("Watch") || rawSourceName.localizedCaseInsensitiveContains("Watch")
-                    let isPhone = !isWatch && (deviceModel.localizedCaseInsensitiveContains("iPhone") || rawSourceName.localizedCaseInsensitiveContains("iPhone"))
-                    let sourceId = isWatch ? DataSourceID.appleWatch.rawValue : (isPhone ? DataSourceID.iPhone.rawValue : DataSourceID.appleHealth.rawValue)
-                    let displaySource = isWatch ? "Apple Watch (\(rawSourceName))" : (isPhone ? "iPhone (\(rawSourceName))" : "Apple Health (\(rawSourceName))")
                     return MetricSample(
                         id: "hk_\(metric.rawValue)_\(hkSample.uuid.uuidString)",
                         metricType: metric,
                         value: hkSample.quantity.doubleValue(for: unit) * scale,
                         measuredAt: hkSample.startDate,
                         recordedAt: Date(),
-                        sourceId: sourceId,
-                        sourceName: displaySource,
+                        sourceId: DataSourceID.appleHealth.rawValue,
+                        sourceName: "Apple 健康 (\(rawSourceName))",
                         deviceName: deviceModel,
                         sourceRecordId: hkSample.uuid.uuidString,
                         importMethod: .healthKit,

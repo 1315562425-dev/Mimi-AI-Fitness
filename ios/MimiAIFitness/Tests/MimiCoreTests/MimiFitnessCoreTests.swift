@@ -57,51 +57,51 @@ final class MimiFitnessCoreTests: XCTestCase {
         let engine = DataSourcePriorityEngine(repository: repo)
 
         let now = Date()
-        let scaleSample = MetricSample(
+        let ocrSample = MetricSample(
             metricType: .weight, value: 87.7, measuredAt: now,
-            sourceId: DataSourceID.xiaomiScale.rawValue, sourceName: "小米体脂秤",
-            deviceName: "Mi Scale 2", sourceRecordId: "mi_001", importMethod: .ocr
+            sourceId: DataSourceID.visionOCR.rawValue, sourceName: "图片 OCR",
+            deviceName: "Mi Scale 2", sourceRecordId: "ocr_001", importMethod: .ocr
         )
         let hkSample = MetricSample(
             metricType: .weight, value: 87.9, measuredAt: now,
-            sourceId: DataSourceID.appleHealth.rawValue, sourceName: "Apple Health",
+            sourceId: DataSourceID.appleHealth.rawValue, sourceName: "Apple 健康",
             deviceName: "Health", sourceRecordId: "hk_001", importMethod: .healthKit
         )
         let manualSample = MetricSample(
             metricType: .weight, value: 88.0, measuredAt: now,
-            sourceId: DataSourceID.manualEntry.rawValue, sourceName: "手动录入",
+            sourceId: DataSourceID.manualEntry.rawValue, sourceName: "本地手动录入",
             deviceName: "iPhone", sourceRecordId: "man_001", importMethod: .manual, isManual: true
         )
 
-        let inserted1 = try repo.insertMetricSamples([scaleSample, hkSample, manualSample])
+        let inserted1 = try repo.insertMetricSamples([ocrSample, hkSample, manualSample])
         XCTAssertEqual(inserted1, 3)
 
         // 重复同步同一 sourceRecordId 不得重复插入
-        let inserted2 = try repo.insertMetricSamples([scaleSample, hkSample])
+        let inserted2 = try repo.insertMetricSamples([ocrSample, hkSample])
         XCTAssertEqual(inserted2, 0)
 
-        // 默认体重优先级：小米体脂秤 > Apple Health > 手动录入
+        // 默认体重优先级：Apple 健康 > 图片 OCR > 本地手动录入
         let summary1 = try engine.summarize(metricType: .weight)
-        XCTAssertEqual(summary1.currentSample?.value, 87.7)
+        XCTAssertEqual(summary1.currentSample?.value, 87.9)
         XCTAssertEqual(summary1.allSourceLatest.count, 3)
 
-        // 调整体重优先级：手动录入置顶
+        // 调整体重优先级：本地手动录入置顶
         try engine.updatePreferences(
             for: .weight,
-            orderedSourceIDs: [DataSourceID.manualEntry.rawValue, DataSourceID.xiaomiScale.rawValue, DataSourceID.appleHealth.rawValue],
-            enabledMap: [DataSourceID.manualEntry.rawValue: true, DataSourceID.xiaomiScale.rawValue: true, DataSourceID.appleHealth.rawValue: true]
+            orderedSourceIDs: [DataSourceID.manualEntry.rawValue, DataSourceID.appleHealth.rawValue, DataSourceID.visionOCR.rawValue, DataSourceID.appInternal.rawValue],
+            enabledMap: [DataSourceID.manualEntry.rawValue: true, DataSourceID.appleHealth.rawValue: true, DataSourceID.visionOCR.rawValue: true, DataSourceID.appInternal.rawValue: true]
         )
         let summary2 = try engine.summarize(metricType: .weight)
         XCTAssertEqual(summary2.currentSample?.value, 88.0)
 
         // 独立性验证：修改体重优先级不得影响体脂率优先级
         let bfPrefs = try engine.preferences(for: .bodyFatPercent)
-        XCTAssertEqual(bfPrefs.first?.sourceId, DataSourceID.xiaomiScale.rawValue)
+        XCTAssertEqual(bfPrefs.first?.sourceId, DataSourceID.appleHealth.rawValue)
 
         // 停用来源不删除历史数据
         try engine.setSourceEnabled(for: .weight, sourceId: DataSourceID.manualEntry.rawValue, isEnabled: false)
         let summary3 = try engine.summarize(metricType: .weight)
-        XCTAssertEqual(summary3.currentSample?.value, 87.7)
+        XCTAssertEqual(summary3.currentSample?.value, 87.9)
         XCTAssertEqual(try repo.countSamples(bySourceId: DataSourceID.manualEntry.rawValue), 1)
     }
 
@@ -199,16 +199,16 @@ final class MimiFitnessCoreTests: XCTestCase {
         let repo = try makeInMemoryRepo()
         let engine = DataSourcePriorityEngine(repository: repo)
 
-        // 1. 初始状态：HealthKit 可用时为“等待授权”，无官方直连的小米/其他设备为“未配置”，本地录入/OCR为“已连接”
+        // 1. 精简后仅保留 4 个核心来源（1 个唯一外部源 Apple 健康 + 3 个本地来源）
         let initialSources = try engine.buildAllDataSourcesInfo(isHealthKitAvailable: true)
+        XCTAssertEqual(initialSources.count, 4)
         let byId = Dictionary(uniqueKeysWithValues: initialSources.map { ($0.sourceId, $0) })
         XCTAssertEqual(byId[DataSourceID.appleHealth.rawValue]?.connectionState, .awaitingAuthorization)
-        XCTAssertEqual(byId[DataSourceID.appleWatch.rawValue]?.connectionState, .awaitingAuthorization)
-        XCTAssertEqual(byId[DataSourceID.iPhone.rawValue]?.connectionState, .awaitingAuthorization)
-        XCTAssertEqual(byId[DataSourceID.xiaomiScale.rawValue]?.connectionState, .unconfigured)
-        XCTAssertEqual(byId[DataSourceID.otherDevice.rawValue]?.connectionState, .unconfigured)
         XCTAssertEqual(byId[DataSourceID.manualEntry.rawValue]?.connectionState, .connected)
         XCTAssertEqual(byId[DataSourceID.visionOCR.rawValue]?.connectionState, .connected)
+        XCTAssertEqual(byId[DataSourceID.appInternal.rawValue]?.connectionState, .connected)
+        XCTAssertNil(byId[DataSourceID.appleWatch.rawValue])
+        XCTAssertNil(byId[DataSourceID.xiaomiScale.rawValue])
 
         // 2. 暂无数据（noData）持久化后不能被误判为 syncFailed
         let noDataInfo = DataSourceInfo(

@@ -3,37 +3,55 @@ import Foundation
 /// 系统支持的数据来源标识（注意：DeepSeek AI 为分析服务，严禁作为原始健康数据来源）
 public enum DataSourceID: String, Codable, CaseIterable, Identifiable, Sendable {
     case appleHealth = "apple_health"
+    case manualEntry = "manual_entry"
+    case visionOCR = "vision_ocr"
+    case appInternal = "app_internal"
+    // 历史兼容枚举（保留用于读取旧记录，不再作为独立外部连接入口展示）
     case appleWatch = "apple_watch"
     case iPhone = "iphone"
     case xiaomiScale = "xiaomi_scale"
-    case manualEntry = "manual_entry"
-    case visionOCR = "vision_ocr"
     case otherDevice = "other_device"
     case otherFitnessApp = "other_fitness_app"
 
     public var id: String { rawValue }
 
+    /// 精简后的 4 个核心来源（1 个唯一外部健康数据源 + 3 个本地来源）
+    public static let activePrioritySources: [DataSourceID] = [
+        .appleHealth, .manualEntry, .visionOCR, .appInternal
+    ]
+
+    public var isLocalSource: Bool {
+        switch self {
+        case .manualEntry, .visionOCR, .appInternal:
+            return true
+        default:
+            return false
+        }
+    }
+
     public var displayName: String {
         switch self {
-        case .appleHealth: return "Apple Health"
-        case .appleWatch: return "Apple Watch"
-        case .iPhone: return "iPhone"
-        case .xiaomiScale: return "小米体脂秤"
-        case .manualEntry: return "手动录入"
-        case .visionOCR: return "图片 OCR 识别"
-        case .otherDevice: return "其他健康设备"
-        case .otherFitnessApp: return "其他健身 App"
+        case .appleHealth: return "Apple 健康"
+        case .manualEntry: return "本地手动录入"
+        case .visionOCR: return "图片 OCR"
+        case .appInternal: return "App 自身记录"
+        case .appleWatch: return "Apple Watch (历史)"
+        case .iPhone: return "iPhone (历史)"
+        case .xiaomiScale: return "小米体脂秤 (历史)"
+        case .otherDevice: return "其他健康设备 (历史)"
+        case .otherFitnessApp: return "其他健身 App (历史)"
         }
     }
 
     public var systemIconName: String {
         switch self {
         case .appleHealth: return "heart.text.square.fill"
+        case .manualEntry: return "square.and.pencil"
+        case .visionOCR: return "doc.text.viewfinder"
+        case .appInternal: return "app.badge.checkmark.fill"
         case .appleWatch: return "applewatch"
         case .iPhone: return "iphone"
         case .xiaomiScale: return "scalemass.fill"
-        case .manualEntry: return "square.and.pencil"
-        case .visionOCR: return "doc.text.viewfinder"
         case .otherDevice: return "sensor.tag.radiowaves.forward.fill"
         case .otherFitnessApp: return "figure.run.square.stack.fill"
         }
@@ -41,14 +59,15 @@ public enum DataSourceID: String, Codable, CaseIterable, Identifiable, Sendable 
 
     public var defaultPriorityOrder: Int {
         switch self {
-        case .xiaomiScale: return 0
-        case .appleHealth: return 1
-        case .appleWatch: return 2
-        case .iPhone: return 3
-        case .visionOCR: return 4
-        case .manualEntry: return 5
-        case .otherDevice: return 6
-        case .otherFitnessApp: return 7
+        case .appleHealth: return 0
+        case .visionOCR: return 1
+        case .manualEntry: return 2
+        case .appInternal: return 3
+        case .xiaomiScale: return 4
+        case .appleWatch: return 5
+        case .iPhone: return 6
+        case .otherDevice: return 7
+        case .otherFitnessApp: return 8
         }
     }
 }
@@ -260,6 +279,38 @@ public struct MetricSourcePreference: Identifiable, Codable, Equatable, Sendable
         self.sourceId = sourceId
         self.priorityOrder = priorityOrder
         self.isEnabled = isEnabled
+    }
+}
+
+/// 数据同步历史记录（用于「数据来源与权限 → 数据同步历史」）
+public struct SyncHistoryEntry: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var sourceId: String
+    public var sourceName: String
+    public var syncedAt: Date
+    public var state: DataSourceConnectionState
+    public var readCount: Int
+    public var insertedCount: Int
+    public var message: String
+
+    public init(
+        id: String = UUID().uuidString,
+        sourceId: String,
+        sourceName: String,
+        syncedAt: Date = Date(),
+        state: DataSourceConnectionState,
+        readCount: Int,
+        insertedCount: Int,
+        message: String
+    ) {
+        self.id = id
+        self.sourceId = sourceId
+        self.sourceName = sourceName
+        self.syncedAt = syncedAt
+        self.state = state
+        self.readCount = readCount
+        self.insertedCount = insertedCount
+        self.message = message
     }
 }
 

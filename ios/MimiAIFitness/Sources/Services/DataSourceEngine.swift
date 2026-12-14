@@ -48,14 +48,16 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
         self.repository = repository
     }
 
-    /// 获取某项指标的来源优先级列表（若尚未配置，自动按默认优先级初始化）
+    /// 获取某项指标的来源优先级列表（精简为 4 个核心来源：Apple 健康 / 本地手动录入 / 图片 OCR / App 自身记录）
     public func preferences(for metricType: BodyMetricType) throws -> [MetricSourcePreference] {
+        let activeIDs = Set(DataSourceID.activePrioritySources.map(\.rawValue))
         let saved = try repository.fetchSourcePreferences(for: metricType)
+            .filter { activeIDs.contains($0.sourceId) }
         if !saved.isEmpty {
             let existingIDs = Set(saved.map(\.sourceId))
             var merged = saved
             var nextOrder = (saved.map(\.priorityOrder).max() ?? -1) + 1
-            for src in DataSourceID.allCases where !existingIDs.contains(src.rawValue) {
+            for src in DataSourceID.activePrioritySources where !existingIDs.contains(src.rawValue) {
                 merged.append(MetricSourcePreference(
                     metricType: metricType,
                     sourceId: src.rawValue,
@@ -67,7 +69,8 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
             return merged.sorted { $0.priorityOrder < $1.priorityOrder }
         }
 
-        let defaults = DataSourceID.allCases.sorted { $0.defaultPriorityOrder < $1.defaultPriorityOrder }
+        let defaults = DataSourceID.activePrioritySources
+            .sorted { $0.defaultPriorityOrder < $1.defaultPriorityOrder }
             .enumerated()
             .map { idx, src in
                 MetricSourcePreference(
@@ -197,30 +200,28 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
             .sorted { $0.measuredAt < $1.measuredAt }
     }
 
-    /// 构建“我的 → 数据来源与权限”列表（不含 DeepSeek AI）
+    /// 构建“我的 → 数据来源与权限”列表（仅保留 1 个外部健康源：Apple 健康 + 3 个本地来源）
     public func buildAllDataSourcesInfo(isHealthKitAvailable: Bool = false) throws -> [DataSourceInfo] {
         let savedStates = try repository.fetchSavedDataSourceStates()
+        let workoutCount = (try? repository.fetchDocuments(WorkoutSession.self, collection: "workout_sessions").count) ?? 0
+        let mealCount = (try? repository.fetchDocuments(MealLogEntry.self, collection: "meal_logs").count) ?? 0
+        let bodyCount = (try? repository.fetchBodyCompositions(limit: 5000).count) ?? 0
+
         var list: [DataSourceInfo] = []
-        for src in DataSourceID.allCases {
-            let count = try repository.countSamples(bySourceId: src.rawValue)
+        for src in DataSourceID.activePrioritySources {
+            let sampleCount = try repository.countSamples(bySourceId: src.rawValue)
+            let count = (src == .appInternal) ? (sampleCount + workoutCount + mealCount + bodyCount) : sampleCount
             let saved = savedStates[src.rawValue]
 
-            let defaultRead: PlatformPermissionState = {
-                switch src {
-                case .appleHealth, .appleWatch, .iPhone:
-                    return isHealthKitAvailable ? .notDetermined : .unavailable
-                case .manualEntry, .visionOCR:
-                    return .localReady
-                case .xiaomiScale, .otherDevice, .otherFitnessApp:
-                    return .unavailable
-                }
-            }()
+            let defaultRead: PlatformPermissionState = (src == .appleHealth)
+                ? (isHealthKitAvailable ? .notDetermined : .unavailable)
+                : .localReady
 
             let defaultWrite: PlatformPermissionState = {
                 switch src {
                 case .appleHealth:
                     return isHealthKitAvailable ? .notDetermined : .unavailable
-                case .manualEntry:
+                case .manualEntry, .appInternal:
                     return .localReady
                 default:
                     return .unavailable
@@ -228,72 +229,59 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
             }()
 
             let defaultConn: DataSourceConnectionState = {
-                switch src {
-                case .appleHealth, .appleWatch, .iPhone:
+                if src == .appleHealth {
                     return isHealthKitAvailable ? .awaitingAuthorization : .unconfigured
-                case .manualEntry, .visionOCR:
-                    return count > 0 ? .syncSucceeded : .connected
-                case .xiaomiScale, .otherDevice, .otherFitnessApp:
-                    return .unconfigured
                 }
+                return count > 0 ? .syncSucceeded : .connected
             }()
 
             let defaultDevice: String = {
                 switch src {
-                case .appleHealth: return "Apple 健康 App (HealthKit)"
-                case .appleWatch: return "通过 iPhone HealthKit 获取"
-                case .iPhone: return "通过 iPhone HealthKit 获取"
-                case .xiaomiScale: return "无官方直连 API（请用 OCR 或手动录入）"
-                case .manualEntry: return "本机 SQLite 手动录入"
-                case .visionOCR: return "Apple Vision 本地图片识别"
-                case .otherDevice: return "预留标准化 Provider 接口"
-                case .otherFitnessApp: return "预留标准化 Provider 接口"
+                case .appleHealth: return "唯一外部健康数据中心（含已同步至健康的 Watch/体脂秤等）"
+                case .manualEntry: return "本地数据库直接保存"
+                case .visionOCR: return "Apple Vision 识别体脂秤报告（确认后保存）"
+                case .appInternal: return "训练记录、饮食记录、身体测量记录"
+                default: return src.displayName
                 }
             }()
 
             let defaultMessage: String? = {
                 switch src {
                 case .appleHealth:
-                    return isHealthKitAvailable ? "尚未请求 HealthKit 授权，点击下方「授权并同步」以读取健康数据。" : "当前运行环境不支持 HealthKit。"
-                case .appleWatch:
-                    return "Apple Watch 数据通过 iPhone HealthKit 间接读取，无需单独配对。"
-                case .iPhone:
-                    return "iPhone 计步与活动数据通过 HealthKit 读取。"
-                case .xiaomiScale:
-                    return "小米健康无公开直连授权接口，当前支持「截图 OCR 识别」与「手动录入」。"
+                    return isHealthKitAvailable
+                        ? "尚未请求 HealthKit 授权，点击「授权并同步」以读取健康数据。"
+                        : "当前运行环境不支持 HealthKit（需在真实 iPhone 上运行）。"
                 case .manualEntry:
-                    return "本机手动录入可用，数据直接保存至 SQLite。"
+                    return "本地手动录入始终可用，直接保存至 SQLite 数据库。"
                 case .visionOCR:
-                    return "本机 Apple Vision OCR 可用，识别后需人工确认保存。"
-                case .otherDevice, .otherFitnessApp:
-                    return "已预留标准化 HealthDataProvider 协议，待后续接入具体设备 SDK。"
+                    return "通过 Apple Vision 识别小米体脂秤报告截图，用户确认后保存。"
+                case .appInternal:
+                    return "包含训练记录 \(workoutCount) 次、饮食记录 \(mealCount) 条、体成分记录 \(bodyCount) 条。"
+                default:
+                    return nil
                 }
             }()
 
             let supported: [BodyMetricType] = {
                 switch src {
-                case .xiaomiScale, .visionOCR:
-                    return BodyMetricType.xiaomi19Metrics
                 case .appleHealth:
                     return [.weight, .bodyFatPercent, .bmi, .leanBodyMass, .height, .steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes]
-                case .appleWatch:
-                    return [.steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes]
-                case .iPhone:
-                    return [.steps, .walkingDistance, .activeEnergy, .basalEnergy]
-                case .manualEntry, .otherDevice, .otherFitnessApp:
+                case .visionOCR:
+                    return BodyMetricType.xiaomi19Metrics
+                case .manualEntry, .appInternal:
                     return BodyMetricType.allCases
+                default:
+                    return []
                 }
             }()
 
-            // 对于本地来源（手动录入/OCR），若未停用则根据记录数反映真实可用状态
+            // 本地来源不显示连接失败；若未停用则反映真实可用状态
             let resolvedState: DataSourceConnectionState = {
-                if let s = saved?.0 {
-                    if (src == .manualEntry || src == .visionOCR) && s != .disabled {
-                        return count > 0 ? .syncSucceeded : .connected
-                    }
-                    return s
+                if src.isLocalSource {
+                    if let s = saved?.0, s == .disabled { return .disabled }
+                    return count > 0 ? .syncSucceeded : .connected
                 }
-                return defaultConn
+                return saved?.0 ?? defaultConn
             }()
 
             list.append(DataSourceInfo(

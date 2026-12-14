@@ -61,6 +61,7 @@ public final class AppState: ObservableObject {
     @Published public var evolutionPhotos: [BodyEvolutionPhoto] = []
     @Published public var goals: [FitnessGoal] = []
     @Published public var aiInsights: [AIInsightRecord] = []
+    @Published public var syncHistory: [SyncHistoryEntry] = []
     @Published public var offlineAlerts: [String] = []
 
     @Published public var isSyncingHealthKit = false
@@ -122,6 +123,8 @@ public final class AppState: ObservableObject {
                 .sorted { $0.takenAt > $1.takenAt }
             goals = try repository.fetchDocuments(FitnessGoal.self, collection: "goals")
             aiInsights = try repository.fetchDocuments(AIInsightRecord.self, collection: "ai_insights")
+            syncHistory = try repository.fetchDocuments(SyncHistoryEntry.self, collection: "sync_history")
+                .sorted { $0.syncedAt > $1.syncedAt }
 
             let todayNut = todayNutritionSummary
             offlineAlerts = DeepSeekAIService.generateOfflineSmartAlerts(
@@ -164,12 +167,9 @@ public final class AppState: ObservableObject {
 
     public func syncHealthKit(showBanner: Bool = true) async {
         isSyncingHealthKit = true
-        for idx in dataSources.indices {
-            let sid = dataSources[idx].sourceId
-            if (sid == DataSourceID.appleHealth.rawValue || sid == DataSourceID.appleWatch.rawValue || sid == DataSourceID.iPhone.rawValue),
-               dataSources[idx].connectionState != .disabled {
-                dataSources[idx].connectionState = .syncing
-            }
+        if let idx = dataSources.firstIndex(where: { $0.sourceId == DataSourceID.appleHealth.rawValue }),
+           dataSources[idx].connectionState != .disabled {
+            dataSources[idx].connectionState = .syncing
         }
         defer { isSyncingHealthKit = false }
         do {
@@ -179,7 +179,7 @@ public final class AppState: ObservableObject {
             let hkInfo = DataSourceInfo(
                 sourceId: DataSourceID.appleHealth.rawValue,
                 sourceName: DataSourceID.appleHealth.displayName,
-                deviceName: "Apple 健康 App (HealthKit)",
+                deviceName: "唯一外部健康数据中心（含已同步至健康的 Watch/体脂秤等）",
                 iconName: DataSourceID.appleHealth.systemIconName,
                 connectionState: result.connectionState,
                 supportedMetrics: [.weight, .bodyFatPercent, .bmi, .leanBodyMass, .height, .steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes],
@@ -190,49 +190,16 @@ public final class AppState: ObservableObject {
             )
             try repository.saveDataSourceState(hkInfo)
 
-            let watchTotal = (try? repository.countSamples(bySourceId: DataSourceID.appleWatch.rawValue)) ?? 0
-            let watchState: DataSourceConnectionState = {
-                if result.connectionState == .syncFailed { return .syncFailed }
-                if result.connectionState == .unconfigured { return .unconfigured }
-                return (result.watchReadCount > 0 || watchTotal > 0) ? .syncSucceeded : .noData
-            }()
-            let watchInfo = DataSourceInfo(
-                sourceId: DataSourceID.appleWatch.rawValue,
-                sourceName: DataSourceID.appleWatch.displayName,
-                deviceName: "通过 iPhone HealthKit 获取",
-                iconName: DataSourceID.appleWatch.systemIconName,
-                connectionState: watchState,
-                supportedMetrics: [.steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes],
-                lastSyncAt: now,
-                readPermission: result.readPermission,
-                writePermission: .unavailable,
-                lastSyncMessage: watchState == .syncSucceeded
-                    ? "已通过 iPhone HealthKit 读取 Apple Watch 记录（累计 \(watchTotal) 条）。"
-                    : "已连接 HealthKit，当前暂无 Apple Watch 来源记录。"
+            let historyEntry = SyncHistoryEntry(
+                sourceId: DataSourceID.appleHealth.rawValue,
+                sourceName: DataSourceID.appleHealth.displayName,
+                syncedAt: now,
+                state: result.connectionState,
+                readCount: result.totalReadCount,
+                insertedCount: result.newlyInsertedCount,
+                message: result.message
             )
-            try repository.saveDataSourceState(watchInfo)
-
-            let phoneTotal = (try? repository.countSamples(bySourceId: DataSourceID.iPhone.rawValue)) ?? 0
-            let phoneState: DataSourceConnectionState = {
-                if result.connectionState == .syncFailed { return .syncFailed }
-                if result.connectionState == .unconfigured { return .unconfigured }
-                return (result.iPhoneReadCount > 0 || phoneTotal > 0) ? .syncSucceeded : .noData
-            }()
-            let phoneInfo = DataSourceInfo(
-                sourceId: DataSourceID.iPhone.rawValue,
-                sourceName: DataSourceID.iPhone.displayName,
-                deviceName: "通过 iPhone HealthKit 获取",
-                iconName: DataSourceID.iPhone.systemIconName,
-                connectionState: phoneState,
-                supportedMetrics: [.steps, .walkingDistance, .activeEnergy, .basalEnergy],
-                lastSyncAt: now,
-                readPermission: result.readPermission,
-                writePermission: .unavailable,
-                lastSyncMessage: phoneState == .syncSucceeded
-                    ? "已通过 iPhone HealthKit 读取 iPhone 记录（累计 \(phoneTotal) 条）。"
-                    : "已连接 HealthKit，当前暂无 iPhone 来源记录。"
-            )
-            try repository.saveDataSourceState(phoneInfo)
+            try repository.saveDocument(historyEntry, collection: "sync_history", id: historyEntry.id, updatedAt: now)
 
             if showBanner {
                 statusBannerMessage = result.message
