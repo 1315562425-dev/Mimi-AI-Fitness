@@ -64,7 +64,7 @@ public final class HealthKitService: @unchecked Sendable {
         guard HKHealthStore.isHealthDataAvailable() else {
             return (.unavailable, .unavailable)
         }
-        try await store.requestAuthorization(toShare: nil, read: readTypes)
+        try await store.requestAuthorization(toShare: [], read: readTypes)
         // iOS 隐私规定：无法通过 API 直接判断读取权限是否被拒绝；本应用仅读取不写入 Apple 健康
         return (.readStatusPrivate, .unavailable)
         #else
