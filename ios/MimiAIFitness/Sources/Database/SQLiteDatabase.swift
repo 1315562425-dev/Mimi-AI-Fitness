@@ -192,6 +192,9 @@ public final class SQLiteDatabase: @unchecked Sendable {
         if currentVersion < 1 {
             try applyMigrationV1()
         }
+        if currentVersion < 2 {
+            try applyMigrationV2()
+        }
     }
 
     private func applyMigrationV1() throws {
@@ -326,6 +329,51 @@ public final class SQLiteDatabase: @unchecked Sendable {
             Self.bindInt(stmt, index: 1, value: 1)
             Self.bindDate(stmt, index: 2, value: Date())
             Self.bindText(stmt, index: 3, value: "Initial schema with 19 independent body composition columns, metric_samples provenance, per-metric source priority, edit audit, and kv_documents.")
+            try Self.step(stmt, db: db)
+        }
+    }
+
+    /// V2 迁移：新增男性私密健康档案 9 张独立加密表（绝不清空或影响 V1 已有用户数据）
+    private func applyMigrationV2() throws {
+        try withTransaction { db in
+            let privateTables = [
+                "private_profile_config",
+                "private_measurements",
+                "private_photos",
+                "private_health_logs",
+                "private_testicular_observations",
+                "private_masturbation_logs",
+                "private_sexual_activity_logs",
+                "private_reminders",
+                "private_health_reports"
+            ]
+
+            for table in privateTables {
+                let createSQL = """
+                CREATE TABLE IF NOT EXISTS \(table) (
+                    id TEXT PRIMARY KEY,
+                    event_date REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    deleted_at REAL,
+                    payload_cipher TEXT NOT NULL
+                );
+                """
+                let indexSQL = "CREATE INDEX IF NOT EXISTS idx_\(table)_date ON \(table)(event_date DESC);"
+                for sql in [createSQL, indexSQL] {
+                    var errMsg: UnsafeMutablePointer<CChar>?
+                    if sqlite3_exec(db, sql, nil, nil, &errMsg) != SQLITE_OK {
+                        let msg = errMsg.map { String(cString: $0) } ?? String(cString: sqlite3_errmsg(db))
+                        sqlite3_free(errMsg)
+                        throw SQLiteError.stepFailed(msg)
+                    }
+                }
+            }
+
+            let stmt = try Self.prepare(db, sql: "INSERT INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?);")
+            defer { sqlite3_finalize(stmt) }
+            Self.bindInt(stmt, index: 1, value: 2)
+            Self.bindDate(stmt, index: 2, value: Date())
+            Self.bindText(stmt, index: 3, value: "Add encrypted male private health vault tables with strict separation between private_masturbation_logs and private_sexual_activity_logs.")
             try Self.step(stmt, db: db)
         }
     }

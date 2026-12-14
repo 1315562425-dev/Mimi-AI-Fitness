@@ -31,6 +31,30 @@ struct BodyCenterTabView: View {
 
                 ScrollView {
                     VStack(spacing: 16) {
+                        NavigationLink {
+                            PrivateHealthEntryView(db: appState.repository.db)
+                        } label: {
+                            TechCard {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "lock.shield.fill")
+                                        .font(.title2)
+                                        .foregroundStyle(MimiTheme.accentCyan)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("男性私密健康档案")
+                                            .font(.headline)
+                                            .foregroundStyle(.primary)
+                                        Text("独立密码 / Face ID 解锁 · AES-GCM 加密保险库")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+
                         switch selectedSection {
                         case .composition19:
                             composition19Section

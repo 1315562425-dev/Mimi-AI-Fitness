@@ -32,6 +32,7 @@ targets:
         NSHealthShareUsageDescription: "咪咪 AI 健身需要读取您的 Apple 健康数据（体重、体脂、步数、心率、睡眠与运动记录），用于统一展示和个性化训练与恢复建议。"
         NSCameraUsageDescription: "咪咪 AI 健身需要使用相机拍摄食物照片进行营养估算，或拍摄体脂秤报告与身体进化档案照片。"
         NSPhotoLibraryUsageDescription: "咪咪 AI 健身需要访问相册以导入小米体脂秤报告截图、食物照片或身体进化档案照片。"
+        NSFaceIDUsageDescription: "咪咪 AI 健身使用面容 ID 解锁您的「男性私密健康档案」独立加密保险库。"
         UILaunchScreen:
           UIColorName: ""
         UISupportedInterfaceOrientations:
