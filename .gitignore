@@ -1,13 +1,43 @@
 # Xcode & Swift
 .DS_Store
+Thumbs.db
 *.xcodeproj
 !ios/MimiAIFitness/project.yml
+xcuserdata/
+*.xcuserstate
 ios/MimiAIFitness/.build/
 ios/MimiAIFitness/build/
 DerivedData/
 *.ipa
 *.xcarchive
-
-# Logs & local scratch
-*.log
+*.dSYM
+*.hmap
 .swiftpm/
+
+# Secrets, API Keys & Signing
+.env
+.env.*
+*.pem
+*.p12
+*.mobileprovision
+*.cer
+*.key
+secrets.*
+*api_key*
+
+# Local Databases & Personal Privacy Data
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+EvolutionPhotos/
+MimiAIFitness_Backup*.json
+MimiAIFitness_Metrics*.csv
+
+# Logs & Temporary Files
+*.log
+*.tmp
+*.bak
