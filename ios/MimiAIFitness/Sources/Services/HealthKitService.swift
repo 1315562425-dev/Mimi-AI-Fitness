@@ -80,8 +80,9 @@ public final class HealthKitService: @unchecked Sendable {
         let quantityIDs: [HKQuantityTypeIdentifier] = [
             .bodyMass, .height, .bodyFatPercentage,
             .stepCount, .distanceWalkingRunning, .activeEnergyBurned,
-            .heartRate, .restingHeartRate, .basalEnergyBurned,
-            .bodyMassIndex, .leanBodyMass, .appleExerciseTime
+            .heartRate, .restingHeartRate, .heartRateVariabilitySDNN,
+            .basalEnergyBurned, .bodyMassIndex, .leanBodyMass, .appleExerciseTime,
+            .oxygenSaturation, .bloodPressureSystolic, .bloodPressureDiastolic, .bloodGlucose
         ]
         for id in quantityIDs {
             if let t = HKObjectType.quantityType(forIdentifier: id) {
@@ -91,6 +92,7 @@ public final class HealthKitService: @unchecked Sendable {
         if let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
             types.insert(sleep)
         }
+        types.insert(HKObjectType.workoutType())
         return types
     }
     #endif
@@ -286,12 +288,44 @@ public final class HealthKitService: @unchecked Sendable {
 
         for extra in [
             (HKQuantityTypeIdentifier.restingHeartRate, BodyMetricType.restingHeartRate, HKUnit.count().unitDivided(by: .minute()), 1.0, 90),
+            (.heartRateVariabilitySDNN, .hrv, .secondUnit(with: .milli), 1.0, 90),
+            (.oxygenSaturation, .bloodOxygen, .percent(), 100.0, 60),
+            (.bloodPressureSystolic, .bloodPressureSystolic, .millimeterOfMercury(), 1.0, 60),
+            (.bloodPressureDiastolic, .bloodPressureDiastolic, .millimeterOfMercury(), 1.0, 60),
+            (.bloodGlucose, .bloodGlucose, HKUnit.moleUnit(with: .milli, molarMass: HKUnitMolarMassBloodGlucose).unitDivided(by: .liter()), 1.0, 60),
             (.height, .height, .meterUnit(with: .centi), 1.0, 10),
             (.bodyMassIndex, .bmi, .count(), 1.0, 100),
             (.leanBodyMass, .leanBodyMass, .gramUnit(with: .kilo), 1.0, 100)
         ] {
             let res = await queryQuantitySafe(extra.0, metric: extra.1, unit: extra.2, scale: extra.3, start: startDate, limit: extra.4)
             samplesToInsert.append(contentsOf: res.samples)
+        }
+
+        // 若 HealthKit 中无直接 BMI 记录，但存在体重与身高，则自动计算一条参考 BMI
+        let hasBMI = samplesToInsert.contains { $0.metricType == .bmi }
+        if !hasBMI,
+           let w = samplesToInsert.first(where: { $0.metricType == .weight })?.value,
+           let hCm = samplesToInsert.first(where: { $0.metricType == .height })?.value,
+           hCm > 50 {
+            let hM = hCm / 100.0
+            let calcBMI = w / (hM * hM)
+            samplesToInsert.append(MetricSample(
+                id: "hk_calc_bmi_\(dayKey)",
+                metricType: .bmi,
+                value: calcBMI,
+                measuredAt: Date(),
+                sourceId: DataSourceID.appleHealth.rawValue,
+                sourceName: "Apple 健康 (身高体重推算)",
+                deviceName: "HealthKit 推算",
+                sourceRecordId: "hk_calc_bmi_\(dayKey)",
+                importMethod: .healthKit
+            ))
+        }
+
+        // 读取最近锻炼记录（HKWorkout）
+        let hkWorkouts = await queryRecentWorkoutsSafe(start: startDate)
+        for wk in hkWorkouts {
+            try repository.saveDocument(wk, collection: "workout_sessions", id: wk.id, updatedAt: wk.startedAt)
         }
 
         let inserted = try repository.insertMetricSamples(samplesToInsert)
@@ -348,11 +382,12 @@ public final class HealthKitService: @unchecked Sendable {
             metricResults: metricDiagnostics
         )
 
+        let watchReadCount = samplesToInsert.filter { $0.sourceId == DataSourceID.appleWatch.rawValue }.count
         return HealthKitSyncResult(
             connectionState: connState,
             totalReadCount: totalRead,
             newlyInsertedCount: inserted,
-            watchReadCount: 0,
+            watchReadCount: watchReadCount,
             iPhoneReadCount: 0,
             sleepRecords: sleepRes.records,
             dailyActivities: activities,
@@ -405,14 +440,17 @@ public final class HealthKitService: @unchecked Sendable {
                 let samples = (results as? [HKQuantitySample] ?? []).map { hkSample -> MetricSample in
                     let rawSourceName = hkSample.sourceRevision.source.name
                     let deviceModel = hkSample.device?.name ?? rawSourceName
+                    let isWatch = deviceModel.localizedCaseInsensitiveContains("Watch") || rawSourceName.localizedCaseInsensitiveContains("Watch")
+                    let sourceId = isWatch ? DataSourceID.appleWatch.rawValue : DataSourceID.appleHealth.rawValue
+                    let sourceLabel = isWatch ? "Apple Watch (经 Apple 健康)" : "Apple 健康 (\(rawSourceName))"
                     return MetricSample(
                         id: "hk_\(metric.rawValue)_\(hkSample.uuid.uuidString)",
                         metricType: metric,
                         value: hkSample.quantity.doubleValue(for: unit) * scale,
                         measuredAt: hkSample.startDate,
                         recordedAt: Date(),
-                        sourceId: DataSourceID.appleHealth.rawValue,
-                        sourceName: "Apple 健康 (\(rawSourceName))",
+                        sourceId: sourceId,
+                        sourceName: sourceLabel,
                         deviceName: deviceModel,
                         sourceRecordId: hkSample.uuid.uuidString,
                         importMethod: .healthKit,
@@ -518,6 +556,30 @@ public final class HealthKitService: @unchecked Sendable {
                     ))
                 }
                 continuation.resume(returning: (records.sorted { $0.wakeTime > $1.wakeTime }, nil))
+            }
+            store.execute(query)
+        }
+    }
+
+    private func queryRecentWorkoutsSafe(start: Date) async -> [WorkoutSession] {
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: Date(), options: .strictStartDate)
+        let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)
+        return await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(sampleType: HKObjectType.workoutType(), predicate: predicate, limit: 30, sortDescriptors: [sort]) { _, results, _ in
+                let workouts = (results as? [HKWorkout] ?? []).map { wk in
+                    let isWatch = (wk.device?.name ?? "").localizedCaseInsensitiveContains("Watch")
+                        || wk.sourceRevision.source.name.localizedCaseInsensitiveContains("Watch")
+                    return WorkoutSession(
+                        id: "hk_workout_\(wk.uuid.uuidString)",
+                        title: "HealthKit 运动记录",
+                        startedAt: wk.startDate,
+                        endedAt: wk.endDate,
+                        isCompleted: true,
+                        summaryNotes: "时长 \(Int(wk.duration / 60)) 分钟 · 来源: \(wk.sourceRevision.source.name)",
+                        sourceId: isWatch ? DataSourceID.appleWatch.rawValue : DataSourceID.appleHealth.rawValue
+                    )
+                }
+                continuation.resume(returning: workouts)
             }
             store.execute(query)
         }

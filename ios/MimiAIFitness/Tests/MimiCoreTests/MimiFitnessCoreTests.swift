@@ -80,7 +80,7 @@ final class MimiFitnessCoreTests: XCTestCase {
         let inserted2 = try repo.insertMetricSamples([ocrSample, hkSample])
         XCTAssertEqual(inserted2, 0)
 
-        // 默认体重优先级：Apple 健康 > 图片 OCR > 本地手动录入
+        // 默认体重优先级：小米体脂秤 > Apple Watch > Apple 健康 > 图片 OCR > 手动录入
         let summary1 = try engine.summarize(metricType: .weight)
         XCTAssertEqual(summary1.currentSample?.value, 87.9)
         XCTAssertEqual(summary1.allSourceLatest.count, 3)
@@ -96,7 +96,7 @@ final class MimiFitnessCoreTests: XCTestCase {
 
         // 独立性验证：修改体重优先级不得影响体脂率优先级
         let bfPrefs = try engine.preferences(for: .bodyFatPercent)
-        XCTAssertEqual(bfPrefs.first?.sourceId, DataSourceID.appleHealth.rawValue)
+        XCTAssertEqual(bfPrefs.first?.sourceId, DataSourceID.xiaomiScale.rawValue)
 
         // 停用来源不删除历史数据
         try engine.setSourceEnabled(for: .weight, sourceId: DataSourceID.manualEntry.rawValue, isEnabled: false)
@@ -199,16 +199,17 @@ final class MimiFitnessCoreTests: XCTestCase {
         let repo = try makeInMemoryRepo()
         let engine = DataSourcePriorityEngine(repository: repo)
 
-        // 1. 精简后仅保留 4 个核心来源（1 个唯一外部源 Apple 健康 + 3 个本地来源）
+        // 1. 扩展后保留 10 个核心来源
         let initialSources = try engine.buildAllDataSourcesInfo(isHealthKitAvailable: true)
-        XCTAssertEqual(initialSources.count, 4)
+        XCTAssertEqual(initialSources.count, 10)
         let byId = Dictionary(uniqueKeysWithValues: initialSources.map { ($0.sourceId, $0) })
         XCTAssertEqual(byId[DataSourceID.appleHealth.rawValue]?.connectionState, .awaitingAuthorization)
+        XCTAssertEqual(byId[DataSourceID.appleWatch.rawValue]?.connectionState, .awaitingAuthorization)
+        XCTAssertEqual(byId[DataSourceID.xiaomiScale.rawValue]?.connectionState, .manualOnly)
         XCTAssertEqual(byId[DataSourceID.manualEntry.rawValue]?.connectionState, .connected)
         XCTAssertEqual(byId[DataSourceID.visionOCR.rawValue]?.connectionState, .connected)
+        XCTAssertEqual(byId[DataSourceID.fileImport.rawValue]?.connectionState, .connected)
         XCTAssertEqual(byId[DataSourceID.appInternal.rawValue]?.connectionState, .connected)
-        XCTAssertNil(byId[DataSourceID.appleWatch.rawValue])
-        XCTAssertNil(byId[DataSourceID.xiaomiScale.rawValue])
 
         // 2. 暂无数据（noData）持久化后不能被误判为 syncFailed
         let noDataInfo = DataSourceInfo(

@@ -67,108 +67,41 @@ struct ProfileTabView: View {
     }
 }
 
-// MARK: - 精简版数据来源与权限中心（1个唯一外部源：Apple 健康 + 3个本地源 + 同步历史 + 各指标优先级）
+// MARK: - 全面扩展版数据来源与权限中心（7 大分类 + 10 个来源 + HealthKit 诊断 + 同步历史 + 指标级优先级）
 
 struct DataSourceCenterView: View {
     @EnvironmentObject private var appState: AppState
     @State private var selectedPriorityMetric: BodyMetricType = .weight
     @State private var showPrioritySheet = false
-
-    private var appleHealthSource: DataSourceInfo? {
-        appState.dataSources.first { $0.sourceId == DataSourceID.appleHealth.rawValue }
-    }
-
-    private var localSources: [DataSourceInfo] {
-        appState.dataSources.filter {
-            $0.sourceId == DataSourceID.manualEntry.rawValue
-                || $0.sourceId == DataSourceID.visionOCR.rawValue
-                || $0.sourceId == DataSourceID.appInternal.rawValue
-        }
-    }
+    @State private var importTargetSource: DataSourceInfo?
+    @State private var showGeneralOCR = false
+    @State private var showManual19 = false
 
     private let priorityConfigurableMetrics: [BodyMetricType] = [
         .weight, .bodyFatPercent, .bmi, .leanBodyMass,
         .muscleMass, .skeletalMuscleMass, .steps, .walkingDistance,
-        .activeEnergy, .restingHeartRate, .sleepDurationMinutes, .waistCircumference
+        .activeEnergy, .restingHeartRate, .hrv, .bloodOxygen,
+        .bloodGlucose, .sleepDurationMinutes, .waistCircumference
     ]
+
+    private func sources(in category: DataSourceCategory) -> [DataSourceInfo] {
+        appState.dataSources.filter { DataSourceID(rawValue: $0.sourceId)?.category == category }
+    }
 
     var body: some View {
         List {
-            // 1. Apple 健康连接卡片（唯一外部连接入口）
-            Section("1. Apple 健康（唯一外部健康数据源）") {
-                if let hk = appleHealthSource {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) {
-                            Image(systemName: hk.iconName)
-                                .font(.title)
-                                .foregroundStyle(colorForState(hk.connectionState))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(hk.sourceName).font(.headline)
-                                Text("手表、体脂秤或第三方 App 同步至系统「健康」的数据均由此统一读取")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text(hk.connectionState.displayName)
-                                .font(.caption.bold())
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(colorForState(hk.connectionState).opacity(0.15))
-                                .foregroundStyle(colorForState(hk.connectionState))
-                                .clipShape(Capsule())
-                        }
-
-                        HStack {
-                            Text("已读取记录：\(hk.recordCount) 条")
-                            Spacer()
-                            if let lastSync = hk.lastSyncAt {
-                                Text("最近同步：\(lastSync.formatted(date: .abbreviated, time: .shortened))")
-                            } else {
-                                Text("尚未同步")
-                            }
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                        Text("读取权限：\(hk.readPermission.displayName)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-
-                        if let msg = hk.lastSyncMessage {
-                            Text(msg)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        HStack {
-                            Button {
-                                Task { await appState.syncHealthKit() }
-                            } label: {
-                                HStack {
-                                    if appState.isSyncingHealthKit {
-                                        ProgressView().controlSize(.small)
-                                    } else {
-                                        Image(systemName: "arrow.triangle.2.circlepath")
-                                    }
-                                    Text(hk.connectionState == .awaitingAuthorization ? "授权并同步" : "立即同步")
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(appState.isSyncingHealthKit || hk.connectionState == .disabled)
-
-                            NavigationLink {
-                                DataSourceDetailView(source: hk)
-                            } label: {
-                                Text("详情与管理")
-                            }
-                            .buttonStyle(.bordered)
+            ForEach(DataSourceCategory.allCases) { category in
+                let items = sources(in: category)
+                if !items.isEmpty {
+                    Section(category.rawValue) {
+                        ForEach(items) { src in
+                            sourceRow(src)
                         }
                     }
-                    .padding(.vertical, 4)
                 }
             }
 
-            // 1.5 HealthKit 授权与顺序查询诊断
+            // HealthKit 授权与顺序查询诊断
             Section("HealthKit 授权与读取诊断（仅读取）") {
                 let diag = appState.healthKitDiagnostic
                 LabeledContent("HealthKit 是否可用", value: diag.isHealthKitAvailable ? "是" : "否")
@@ -205,33 +138,6 @@ struct DataSourceCenterView: View {
                                 .foregroundStyle(.secondary)
                             if let err = m.rawError {
                                 Text("错误: \(err)").font(.caption2).foregroundStyle(MimiTheme.accentCoral)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. 本地数据来源管理（不显示连接失败）
-            Section("2. 本地数据来源管理") {
-                ForEach(localSources) { src in
-                    NavigationLink {
-                        DataSourceDetailView(source: src)
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: src.iconName)
-                                .font(.title3)
-                                .foregroundStyle(MimiTheme.accentCyan)
-                                .frame(width: 30)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(src.sourceName).font(.subheadline.bold())
-                                Text(src.deviceName).font(.caption2).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text("\(src.recordCount) 条").font(.caption.monospacedDigit().bold())
-                                Text("本地可用")
-                                    .font(.caption2)
-                                    .foregroundStyle(MimiTheme.accentEmerald)
                             }
                         }
                     }
@@ -291,18 +197,110 @@ struct DataSourceCenterView: View {
         .sheet(isPresented: $showPrioritySheet) {
             MetricSourcePrioritySheet(metricType: selectedPriorityMetric)
         }
+        .sheet(item: $importTargetSource) { src in
+            UniversalFileImportSheet(targetSourceId: src.sourceId, targetSourceName: src.sourceName)
+        }
+        .sheet(isPresented: $showGeneralOCR) {
+            GeneralOCRImportSheet()
+        }
+        .sheet(isPresented: $showManual19) {
+            Manual19MetricsSheet()
+        }
         .task {
             if appState.healthKitDiagnostic.authPhase == .notRequested && appState.healthKitService.isHealthDataAvailable {
                 await appState.syncHealthKit(showBanner: false)
+            } else {
+                await appState.refreshOnForegroundIfAuthorized()
             }
         }
+    }
+
+    @ViewBuilder
+    private func sourceRow(_ src: DataSourceInfo) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            NavigationLink {
+                DataSourceDetailView(source: src)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: src.iconName)
+                        .font(.title2)
+                        .foregroundStyle(colorForState(src.connectionState))
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(src.sourceName).font(.subheadline.bold())
+                        Text(src.deviceName)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Text("支持：\(src.supportedMetrics.prefix(4).map(\.displayName).joined(separator: "、"))等 · \(src.recordCount) 条")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        if let lastSync = src.lastSyncAt {
+                            Text("最近同步：\(lastSync.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Text(src.connectionState.displayName)
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(colorForState(src.connectionState).opacity(0.15))
+                        .foregroundStyle(colorForState(src.connectionState))
+                        .clipShape(Capsule())
+                }
+            }
+
+            // 快捷连接 / 导入入口
+            HStack(spacing: 8) {
+                if src.sourceId == DataSourceID.appleHealth.rawValue || src.sourceId == DataSourceID.appleWatch.rawValue {
+                    Button {
+                        Task { await appState.syncHealthKit() }
+                    } label: {
+                        Label(src.connectionState == .awaitingAuthorization ? "授权并同步" : "立即同步", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(appState.isSyncingHealthKit || src.connectionState == .disabled)
+                } else if src.sourceId == DataSourceID.xiaomiHealth.rawValue
+                            || src.sourceId == DataSourceID.otherSmartScale.rawValue
+                            || src.sourceId == DataSourceID.otherWearables.rawValue
+                            || src.sourceId == DataSourceID.fileImport.rawValue {
+                    Button {
+                        importTargetSource = src
+                    } label: {
+                        Label("导入 CSV / JSON / TXT", systemImage: "doc.badge.plus")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else if src.sourceId == DataSourceID.xiaomiScale.rawValue || src.sourceId == DataSourceID.visionOCR.rawValue {
+                    Button {
+                        showGeneralOCR = true
+                    } label: {
+                        Label("图片 OCR 识别", systemImage: "doc.text.viewfinder")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else if src.sourceId == DataSourceID.manualEntry.rawValue {
+                    Button {
+                        showManual19 = true
+                    } label: {
+                        Label("手动录入", systemImage: "square.and.pencil")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 
     private func colorForState(_ state: DataSourceConnectionState) -> Color {
         switch state {
         case .connected, .syncSucceeded: return MimiTheme.accentEmerald
         case .unconfigured, .disconnected: return .secondary
-        case .awaitingAuthorization, .partiallyAvailable: return MimiTheme.accentAmber
+        case .awaitingAuthorization, .partiallyAvailable, .manualOnly: return MimiTheme.accentAmber
         case .syncing: return MimiTheme.accentCyan
         case .noData: return MimiTheme.accentViolet
         case .syncFailed: return MimiTheme.accentCoral
@@ -314,9 +312,12 @@ struct DataSourceCenterView: View {
 struct DataSourceDetailView: View {
     @EnvironmentObject private var appState: AppState
     @State var source: DataSourceInfo
+    @State private var showFileImport = false
+    @State private var showOCR = false
+    @State private var showManual = false
 
-    private var isAppleHealth: Bool {
-        source.sourceId == DataSourceID.appleHealth.rawValue
+    private var isAppleHealthBacked: Bool {
+        source.sourceId == DataSourceID.appleHealth.rawValue || source.sourceId == DataSourceID.appleWatch.rawValue
     }
 
     var body: some View {
@@ -324,11 +325,9 @@ struct DataSourceDetailView: View {
             Section("来源概览") {
                 LabeledContent("来源名称", value: source.sourceName)
                 LabeledContent("说明", value: source.deviceName)
-                LabeledContent("当前状态", value: isAppleHealth ? source.connectionState.displayName : "本地可用")
+                LabeledContent("当前状态", value: source.connectionState.displayName)
                 LabeledContent("已记录条数", value: "\(source.recordCount) 条")
-                if isAppleHealth {
-                    LabeledContent("最近同步时间", value: source.lastSyncAt?.formatted(date: .abbreviated, time: .shortened) ?? "尚未同步")
-                }
+                LabeledContent("最近同步时间", value: source.lastSyncAt?.formatted(date: .abbreviated, time: .shortened) ?? "尚未同步")
             }
 
             Section("权限与状态说明") {
@@ -353,8 +352,8 @@ struct DataSourceDetailView: View {
                 }
             }
 
-            if isAppleHealth {
-                Section("连接、同步与停用") {
+            Section("操作入口") {
+                if isAppleHealthBacked {
                     Button {
                         Task {
                             await appState.syncHealthKit()
@@ -364,19 +363,44 @@ struct DataSourceDetailView: View {
                         }
                     } label: {
                         HStack {
-                            Label(
-                                source.connectionState == .awaitingAuthorization ? "授权并连接 Apple 健康" : "手动立即同步",
-                                systemImage: "arrow.triangle.2.circlepath"
-                            )
+                            Label(source.connectionState == .awaitingAuthorization ? "授权并同步 HealthKit" : "手动立即同步 / 重试", systemImage: "arrow.triangle.2.circlepath")
                             Spacer()
                             if appState.isSyncingHealthKit { ProgressView() }
                         }
                     }
                     .disabled(appState.isSyncingHealthKit || source.connectionState == .disabled)
+                }
 
-                    Button(source.connectionState == .disabled ? "重新启用 Apple 健康" : "停用 / 断开 Apple 健康（保留历史数据）") {
+                if source.sourceId == DataSourceID.xiaomiHealth.rawValue
+                    || source.sourceId == DataSourceID.xiaomiScale.rawValue
+                    || source.sourceId == DataSourceID.otherSmartScale.rawValue
+                    || source.sourceId == DataSourceID.otherWearables.rawValue
+                    || source.sourceId == DataSourceID.fileImport.rawValue {
+                    Button { showFileImport = true } label: {
+                        Label("导入 CSV / JSON / TXT 文件", systemImage: "doc.badge.plus")
+                    }
+                }
+
+                if source.sourceId == DataSourceID.xiaomiScale.rawValue
+                    || source.sourceId == DataSourceID.otherSmartScale.rawValue
+                    || source.sourceId == DataSourceID.visionOCR.rawValue {
+                    Button { showOCR = true } label: {
+                        Label("上传报告图片 OCR 识别", systemImage: "doc.text.viewfinder")
+                    }
+                }
+
+                if source.sourceId == DataSourceID.manualEntry.rawValue || source.sourceId == DataSourceID.xiaomiScale.rawValue {
+                    Button { showManual = true } label: {
+                        Label("手动录入身体数据", systemImage: "square.and.pencil")
+                    }
+                }
+
+                if source.sourceId != DataSourceID.manualEntry.rawValue && source.sourceId != DataSourceID.appInternal.rawValue {
+                    Button(source.connectionState == .disabled ? "重新启用此来源" : "停用此来源（保留历史数据）") {
                         var updated = source
-                        updated.connectionState = (source.connectionState == .disabled) ? .awaitingAuthorization : .disabled
+                        updated.connectionState = (source.connectionState == .disabled)
+                            ? (isAppleHealthBacked ? .awaitingAuthorization : .manualOnly)
+                            : .disabled
                         try? appState.repository.saveDataSourceState(updated)
                         source = updated
                         appState.reloadAll()
@@ -386,6 +410,15 @@ struct DataSourceDetailView: View {
             }
         }
         .navigationTitle(source.sourceName)
+        .sheet(isPresented: $showFileImport) {
+            UniversalFileImportSheet(targetSourceId: source.sourceId, targetSourceName: source.sourceName)
+        }
+        .sheet(isPresented: $showOCR) {
+            GeneralOCRImportSheet()
+        }
+        .sheet(isPresented: $showManual) {
+            Manual19MetricsSheet()
+        }
     }
 }
 

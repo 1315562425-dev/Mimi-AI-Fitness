@@ -44,5 +44,8 @@ struct ContentView: View {
         } message: {
             Text(appState.statusBannerMessage ?? "")
         }
+        .task {
+            await appState.refreshOnForegroundIfAuthorized()
+        }
     }
 }

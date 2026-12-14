@@ -193,16 +193,38 @@ public final class AppState: ObservableObject {
             let hkInfo = DataSourceInfo(
                 sourceId: DataSourceID.appleHealth.rawValue,
                 sourceName: DataSourceID.appleHealth.displayName,
-                deviceName: "唯一外部健康数据中心（含已同步至健康的 Watch/体脂秤等）",
+                deviceName: "HealthKit 官方授权读取",
                 iconName: DataSourceID.appleHealth.systemIconName,
                 connectionState: result.connectionState,
-                supportedMetrics: [.weight, .bodyFatPercent, .bmi, .leanBodyMass, .height, .steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes],
+                supportedMetrics: [.weight, .height, .bmi, .bodyFatPercent, .steps, .walkingDistance, .activeEnergy, .basalEnergy, .heartRate, .restingHeartRate, .hrv, .sleepDurationMinutes, .bloodOxygen, .bloodPressureSystolic, .bloodPressureDiastolic, .bloodGlucose],
                 lastSyncAt: now,
                 readPermission: result.readPermission,
                 writePermission: result.writePermission,
                 lastSyncMessage: result.message
             )
             try repository.saveDataSourceState(hkInfo)
+
+            let watchTotal = (try? repository.countSamples(bySourceId: DataSourceID.appleWatch.rawValue)) ?? 0
+            let watchState: DataSourceConnectionState = {
+                if result.connectionState == .syncFailed { return .syncFailed }
+                if result.connectionState == .unconfigured { return .unconfigured }
+                return (result.watchReadCount > 0 || watchTotal > 0) ? .syncSucceeded : .noData
+            }()
+            let watchInfo = DataSourceInfo(
+                sourceId: DataSourceID.appleWatch.rawValue,
+                sourceName: DataSourceID.appleWatch.displayName,
+                deviceName: "通过 iPhone HealthKit 间接读取（无需独立授权）",
+                iconName: DataSourceID.appleWatch.systemIconName,
+                connectionState: watchState,
+                supportedMetrics: [.steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .hrv, .bloodOxygen, .sleepDurationMinutes],
+                lastSyncAt: now,
+                readPermission: result.readPermission,
+                writePermission: .unavailable,
+                lastSyncMessage: watchState == .syncSucceeded
+                    ? "已通过 iPhone HealthKit 间接读取 Apple Watch 数据（累计 \(watchTotal) 条）。"
+                    : "已连接 Apple 健康，当前暂无 Apple Watch 来源数据。"
+            )
+            try repository.saveDataSourceState(watchInfo)
 
             let historyEntry = SyncHistoryEntry(
                 sourceId: DataSourceID.appleHealth.rawValue,

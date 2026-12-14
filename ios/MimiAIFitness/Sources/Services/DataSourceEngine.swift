@@ -48,7 +48,7 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
         self.repository = repository
     }
 
-    /// 获取某项指标的来源优先级列表（精简为 4 个核心来源：Apple 健康 / 本地手动录入 / 图片 OCR / App 自身记录）
+    /// 获取某项指标的来源优先级列表（支持按指标类型设置合理默认优先级）
     public func preferences(for metricType: BodyMetricType) throws -> [MetricSourcePreference] {
         let activeIDs = Set(DataSourceID.activePrioritySources.map(\.rawValue))
         let saved = try repository.fetchSourcePreferences(for: metricType)
@@ -69,19 +69,30 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
             return merged.sorted { $0.priorityOrder < $1.priorityOrder }
         }
 
-        let defaults = DataSourceID.activePrioritySources
-            .sorted { $0.defaultPriorityOrder < $1.defaultPriorityOrder }
-            .enumerated()
-            .map { idx, src in
-                MetricSourcePreference(
-                    metricType: metricType,
-                    sourceId: src.rawValue,
-                    priorityOrder: idx,
-                    isEnabled: true
-                )
-            }
+        let orderedSources = Self.defaultPriorityOrder(for: metricType)
+        let defaults = orderedSources.enumerated().map { idx, src in
+            MetricSourcePreference(
+                metricType: metricType,
+                sourceId: src.rawValue,
+                priorityOrder: idx,
+                isEnabled: true
+            )
+        }
         try repository.saveSourcePreferences(defaults)
         return defaults
+    }
+
+    private static func defaultPriorityOrder(for metricType: BodyMetricType) -> [DataSourceID] {
+        switch metricType {
+        case .steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes,
+             .heartRate, .restingHeartRate, .hrv, .bloodOxygen, .sleepDurationMinutes:
+            return [.appleWatch, .appleHealth, .appInternal, .manualEntry, .fileImport, .otherWearables, .xiaomiHealth, .visionOCR, .xiaomiScale, .otherSmartScale]
+        case .waistCircumference, .chestCircumference, .armCircumference, .forearmCircumference,
+             .hipCircumference, .thighCircumference, .calfCircumference:
+            return [.manualEntry, .appInternal, .fileImport, .appleHealth, .visionOCR, .appleWatch, .xiaomiScale, .xiaomiHealth, .otherSmartScale, .otherWearables]
+        default:
+            return DataSourceID.activePrioritySources.sorted { $0.defaultPriorityOrder < $1.defaultPriorityOrder }
+        }
     }
 
     public func updatePreferences(for metricType: BodyMetricType, orderedSourceIDs: [String], enabledMap: [String: Bool]) throws {
@@ -200,28 +211,34 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
             .sorted { $0.measuredAt < $1.measuredAt }
     }
 
-    /// 构建“我的 → 数据来源与权限”列表（仅保留 1 个外部健康源：Apple 健康 + 3 个本地来源）
+    /// 构建“我的 → 数据来源与权限”全部 10 个分类来源
     public func buildAllDataSourcesInfo(isHealthKitAvailable: Bool = false) throws -> [DataSourceInfo] {
         let savedStates = try repository.fetchSavedDataSourceStates()
         let workoutCount = (try? repository.fetchDocuments(WorkoutSession.self, collection: "workout_sessions").count) ?? 0
         let mealCount = (try? repository.fetchDocuments(MealLogEntry.self, collection: "meal_logs").count) ?? 0
         let bodyCount = (try? repository.fetchBodyCompositions(limit: 5000).count) ?? 0
+        let sleepCount = (try? repository.fetchDocuments(SleepRecord.self, collection: "sleep_records").count) ?? 0
 
         var list: [DataSourceInfo] = []
-        for src in DataSourceID.activePrioritySources {
+        for src in DataSourceID.activeCenterSources {
             let sampleCount = try repository.countSamples(bySourceId: src.rawValue)
-            let count = (src == .appInternal) ? (sampleCount + workoutCount + mealCount + bodyCount) : sampleCount
+            let count = (src == .appInternal) ? (sampleCount + workoutCount + mealCount + bodyCount + sleepCount) : sampleCount
             let saved = savedStates[src.rawValue]
 
-            let defaultRead: PlatformPermissionState = (src == .appleHealth)
-                ? (isHealthKitAvailable ? .notDetermined : .unavailable)
-                : .localReady
+            let defaultRead: PlatformPermissionState = {
+                switch src {
+                case .appleHealth, .appleWatch:
+                    return isHealthKitAvailable ? .notDetermined : .unavailable
+                case .manualEntry, .visionOCR, .fileImport, .appInternal:
+                    return .localReady
+                default:
+                    return .unavailable
+                }
+            }()
 
             let defaultWrite: PlatformPermissionState = {
                 switch src {
-                case .appleHealth:
-                    return isHealthKitAvailable ? .notDetermined : .unavailable
-                case .manualEntry, .appInternal:
+                case .manualEntry, .appInternal, .fileImport:
                     return .localReady
                 default:
                     return .unavailable
@@ -229,18 +246,30 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
             }()
 
             let defaultConn: DataSourceConnectionState = {
-                if src == .appleHealth {
+                switch src {
+                case .appleHealth, .appleWatch:
                     return isHealthKitAvailable ? .awaitingAuthorization : .unconfigured
+                case .xiaomiHealth, .xiaomiScale, .otherSmartScale, .otherWearables:
+                    return count > 0 ? .syncSucceeded : .manualOnly
+                case .manualEntry, .visionOCR, .fileImport, .appInternal:
+                    return count > 0 ? .syncSucceeded : .connected
+                default:
+                    return .unconfigured
                 }
-                return count > 0 ? .syncSucceeded : .connected
             }()
 
             let defaultDevice: String = {
                 switch src {
-                case .appleHealth: return "唯一外部健康数据中心（含已同步至健康的 Watch/体脂秤等）"
-                case .manualEntry: return "本地数据库直接保存"
-                case .visionOCR: return "Apple Vision 识别体脂秤报告（确认后保存）"
-                case .appInternal: return "训练记录、饮食记录、身体测量记录"
+                case .appleHealth: return "HealthKit 官方授权读取"
+                case .appleWatch: return "通过 iPhone HealthKit 间接读取（无需独立授权）"
+                case .xiaomiHealth: return "支持导入 CSV / JSON / TXT 健康导出文件"
+                case .xiaomiScale: return "Apple 健康间接同步 + Vision OCR 截图 + 手动 19 项"
+                case .otherSmartScale: return "支持 Apple 健康 / CSV / JSON / OCR / 手动录入"
+                case .otherWearables: return "华为 / Garmin / Fitbit 等（经 Apple 健康或文件导入）"
+                case .manualEntry: return "本地数据库支持补录、编辑与删除"
+                case .visionOCR: return "体脂秤 / 体检报告 / 营养标签 / 运动报告（确认入库）"
+                case .fileImport: return "支持 CSV / JSON / TXT / 图片（字段映射与去重）"
+                case .appInternal: return "训练、饮食、身体测量、睡眠、运动记录"
                 default: return src.displayName
                 }
             }()
@@ -248,15 +277,25 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
             let defaultMessage: String? = {
                 switch src {
                 case .appleHealth:
-                    return isHealthKitAvailable
-                        ? "尚未请求 HealthKit 授权，点击「授权并同步」以读取健康数据。"
-                        : "当前运行环境不支持 HealthKit（需在真实 iPhone 上运行）。"
+                    return isHealthKitAvailable ? "尚未发起授权，点击「授权并同步」即可读取。" : "当前设备不支持 HealthKit。"
+                case .appleWatch:
+                    return "Apple Watch 数据经 iPhone HealthKit 同步，无需建立重复授权系统。"
+                case .xiaomiHealth:
+                    return "小米运动健康暂未向第三方开放公开直连 API，请使用文件导入（CSV/JSON/TXT）。"
+                case .xiaomiScale:
+                    return "支持通过 Apple 健康间接读取、上传体脂秤报告截图 OCR 识别或手动录入。"
+                case .otherSmartScale:
+                    return "支持导入 CSV/JSON、截图 OCR 或手动录入，导入前可预览确认。"
+                case .otherWearables:
+                    return "优先通过 Apple 健康间接读取；无官方 API 时支持文件导入。"
                 case .manualEntry:
-                    return "本地手动录入始终可用，直接保存至 SQLite 数据库。"
+                    return "本地手动录入始终可用，支持历史补录、编辑与删除。"
                 case .visionOCR:
-                    return "通过 Apple Vision 识别小米体脂秤报告截图，用户确认后保存。"
+                    return "使用 Apple Vision 本地识别，识别结果需人工确认后才会写入正式记录。"
+                case .fileImport:
+                    return "支持 CSV/JSON/TXT 导入、单位换算、重复检测与导入预览。"
                 case .appInternal:
-                    return "包含训练记录 \(workoutCount) 次、饮食记录 \(mealCount) 条、体成分记录 \(bodyCount) 条。"
+                    return "训练 \(workoutCount) 次 · 饮食 \(mealCount) 条 · 体成分 \(bodyCount) 条 · 睡眠 \(sleepCount) 条。"
                 default:
                     return nil
                 }
@@ -265,21 +304,30 @@ public final class DataSourcePriorityEngine: @unchecked Sendable {
             let supported: [BodyMetricType] = {
                 switch src {
                 case .appleHealth:
-                    return [.weight, .bodyFatPercent, .bmi, .leanBodyMass, .height, .steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes]
-                case .visionOCR:
+                    return [.weight, .height, .bmi, .bodyFatPercent, .steps, .walkingDistance, .activeEnergy, .basalEnergy, .heartRate, .restingHeartRate, .hrv, .sleepDurationMinutes, .bloodOxygen, .bloodPressureSystolic, .bloodPressureDiastolic, .bloodGlucose]
+                case .appleWatch:
+                    return [.steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .hrv, .bloodOxygen, .sleepDurationMinutes]
+                case .xiaomiScale:
                     return BodyMetricType.xiaomi19Metrics
-                case .manualEntry, .appInternal:
+                case .xiaomiHealth, .otherWearables:
+                    return [.steps, .walkingDistance, .activeEnergy, .heartRate, .restingHeartRate, .sleepDurationMinutes, .bloodOxygen, .weight]
+                case .otherSmartScale, .visionOCR:
+                    return BodyMetricType.xiaomi19Metrics + [.bloodGlucose, .bloodPressureSystolic, .bloodPressureDiastolic]
+                case .manualEntry, .fileImport, .appInternal:
                     return BodyMetricType.allCases
                 default:
                     return []
                 }
             }()
 
-            // 本地来源不显示连接失败；若未停用则反映真实可用状态
             let resolvedState: DataSourceConnectionState = {
                 if src.isLocalSource {
                     if let s = saved?.0, s == .disabled { return .disabled }
                     return count > 0 ? .syncSucceeded : .connected
+                }
+                if src == .xiaomiHealth || src == .xiaomiScale || src == .otherSmartScale || src == .otherWearables {
+                    if let s = saved?.0, s == .disabled { return .disabled }
+                    return count > 0 ? .syncSucceeded : .manualOnly
                 }
                 return saved?.0 ?? defaultConn
             }()

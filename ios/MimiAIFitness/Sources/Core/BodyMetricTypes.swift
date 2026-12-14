@@ -61,6 +61,12 @@ public enum BodyMetricType: String, Codable, CaseIterable, Identifiable, Sendabl
     case restingHeartRate = "resting_heart_rate"
     case sleepDurationMinutes = "sleep_duration_minutes"
     case height = "height"
+    case hrv = "hrv"
+    case bloodOxygen = "blood_oxygen"
+    case bloodPressureSystolic = "blood_pressure_systolic"
+    case bloodPressureDiastolic = "blood_pressure_diastolic"
+    case bloodGlucose = "blood_glucose"
+    case waterMl = "water_ml"
 
     public var id: String { rawValue }
 
@@ -110,6 +116,12 @@ public enum BodyMetricType: String, Codable, CaseIterable, Identifiable, Sendabl
         case .restingHeartRate: return "静息心率"
         case .sleepDurationMinutes: return "睡眠时长"
         case .height: return "身高"
+        case .hrv: return "心率变异性 (HRV)"
+        case .bloodOxygen: return "血氧饱和度"
+        case .bloodPressureSystolic: return "收缩压"
+        case .bloodPressureDiastolic: return "舒张压"
+        case .bloodGlucose: return "血糖"
+        case .waterMl: return "饮水量"
         }
     }
 
@@ -136,6 +148,11 @@ public enum BodyMetricType: String, Codable, CaseIterable, Identifiable, Sendabl
         case .exerciseMinutes, .sleepDurationMinutes: return "分钟"
         case .heartRate, .restingHeartRate: return "bpm"
         case .height: return "cm"
+        case .hrv: return "ms"
+        case .bloodOxygen: return "%"
+        case .bloodPressureSystolic, .bloodPressureDiastolic: return "mmHg"
+        case .bloodGlucose: return "mmol/L"
+        case .waterMl: return "ml"
         }
     }
 
@@ -154,7 +171,7 @@ public enum BodyMetricType: String, Codable, CaseIterable, Identifiable, Sendabl
         case .waistCircumference, .chestCircumference, .armCircumference,
              .forearmCircumference, .hipCircumference, .thighCircumference, .calfCircumference:
             return .circumference
-        case .steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes, .height:
+        case .steps, .walkingDistance, .activeEnergy, .basalEnergy, .exerciseMinutes, .heartRate, .restingHeartRate, .sleepDurationMinutes, .height, .hrv, .bloodOxygen, .bloodPressureSystolic, .bloodPressureDiastolic, .bloodGlucose, .waterMl:
             return .activitySleep
         }
     }
@@ -173,7 +190,7 @@ public enum BodyMetricType: String, Codable, CaseIterable, Identifiable, Sendabl
 
     public var decimalPlaces: Int {
         switch self {
-        case .bodyScore, .visceralFatLevel, .bmr, .bodyAge, .steps, .exerciseMinutes, .heartRate, .restingHeartRate, .activeEnergy, .basalEnergy:
+        case .bodyScore, .visceralFatLevel, .bmr, .bodyAge, .steps, .exerciseMinutes, .heartRate, .restingHeartRate, .activeEnergy, .basalEnergy, .hrv, .bloodPressureSystolic, .bloodPressureDiastolic, .waterMl:
             return 0
         case .waistHipRatio, .walkingDistance:
             return 2
