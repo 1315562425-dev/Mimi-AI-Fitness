@@ -10,19 +10,25 @@ final class DataSourceExpansionTests: XCTestCase {
         return (repo, engine)
     }
 
-    func test10ExpandedSourcesAndHonestInitialStates() throws {
+    func test14ExpandedSourcesAndMiHomeHonestStates() throws {
         let (_, engine) = try makeRepo()
         let sources = try engine.buildAllDataSourcesInfo(isHealthKitAvailable: true)
-        XCTAssertEqual(sources.count, 10)
+        XCTAssertEqual(sources.count, 14)
         let map = Dictionary(uniqueKeysWithValues: sources.map { ($0.sourceId, $0) })
 
         // Apple 生态
         XCTAssertEqual(map[DataSourceID.appleHealth.rawValue]?.connectionState, .awaitingAuthorization)
         XCTAssertEqual(map[DataSourceID.appleWatch.rawValue]?.connectionState, .awaitingAuthorization)
 
-        // 小米设备 & 其他设备：无公开 API 时显示「仅支持手动导入」，不得假装已连接或报同步失败
+        // 米家：仅支持间接同步，不得伪造直连成功
+        XCTAssertEqual(map[DataSourceID.miHome.rawValue]?.connectionState, .indirectOnly)
+
+        // 小米运动健康 / 小米体脂秤 / 华为 / Garmin / Fitbit / 其他设备：无公开直连 API 时显示「仅支持手动导入」
         XCTAssertEqual(map[DataSourceID.xiaomiHealth.rawValue]?.connectionState, .manualOnly)
         XCTAssertEqual(map[DataSourceID.xiaomiScale.rawValue]?.connectionState, .manualOnly)
+        XCTAssertEqual(map[DataSourceID.huaweiHealth.rawValue]?.connectionState, .manualOnly)
+        XCTAssertEqual(map[DataSourceID.garmin.rawValue]?.connectionState, .manualOnly)
+        XCTAssertEqual(map[DataSourceID.fitbit.rawValue]?.connectionState, .manualOnly)
         XCTAssertEqual(map[DataSourceID.otherSmartScale.rawValue]?.connectionState, .manualOnly)
         XCTAssertEqual(map[DataSourceID.otherWearables.rawValue]?.connectionState, .manualOnly)
 
@@ -31,6 +37,28 @@ final class DataSourceExpansionTests: XCTestCase {
         XCTAssertEqual(map[DataSourceID.visionOCR.rawValue]?.connectionState, .connected)
         XCTAssertEqual(map[DataSourceID.fileImport.rawValue]?.connectionState, .connected)
         XCTAssertEqual(map[DataSourceID.appInternal.rawValue]?.connectionState, .connected)
+    }
+
+    func testMiHomeHealthKitSourceClassificationAndNoFakeAttribution() {
+        // 1. 明确来自米家的样本标记为米家及实际设备名
+        let mi = HealthKitSourceClassifier.classify(
+            sourceName: "米家",
+            bundleIdentifier: "com.xiaomi.mihome",
+            deviceModel: "小米体脂秤 S400 Pro"
+        )
+        XCTAssertEqual(mi.sourceId, DataSourceID.miHome.rawValue)
+        XCTAssertEqual(mi.sourceName, "米家")
+        XCTAssertEqual(mi.deviceName, "小米体脂秤 S400 Pro")
+        XCTAssertEqual(mi.notes, "同步通道：米家 → Apple 健康 → Mimi-AI-Fitness")
+
+        // 2. 无法确认来源的样本必须如实标记为 Apple 健康，绝不伪造米家
+        let unknown = HealthKitSourceClassifier.classify(
+            sourceName: "未知健康App",
+            bundleIdentifier: "com.example.other",
+            deviceModel: "Generic Scale"
+        )
+        XCTAssertEqual(unknown.sourceId, DataSourceID.appleHealth.rawValue)
+        XCTAssertTrue(unknown.sourceName.contains("Apple 健康"))
     }
 
     func testUniversalCSVImportWithUnitConversionAndDeduplication() throws {

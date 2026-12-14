@@ -46,11 +46,54 @@ public struct HealthKitDiagnosticReport: Sendable {
     )
 }
 
+/// HealthKit 来源归因分类器（可独立单元测试，无法确认来源时如实标记为 Apple 健康，绝不伪造米家来源）
+public enum HealthKitSourceClassifier {
+    public static func classify(
+        sourceName: String,
+        bundleIdentifier: String,
+        deviceModel: String
+    ) -> (sourceId: String, sourceName: String, deviceName: String, notes: String?) {
+        let lowerName = sourceName.lowercased()
+        let lowerBundle = bundleIdentifier.lowercased()
+        let lowerDevice = deviceModel.lowercased()
+
+        if lowerBundle.contains("mihome")
+            || lowerBundle.contains("xiaomi.smarthome")
+            || sourceName.contains("米家")
+            || lowerName.contains("mi home") {
+            let actualDevice = deviceModel.isEmpty ? "米家健康设备" : deviceModel
+            return (
+                DataSourceID.miHome.rawValue,
+                "米家",
+                actualDevice,
+                "同步通道：米家 → Apple 健康 → Mimi-AI-Fitness"
+            )
+        }
+
+        if lowerDevice.contains("watch") || lowerName.contains("watch") {
+            return (
+                DataSourceID.appleWatch.rawValue,
+                "Apple Watch (经 Apple 健康)",
+                deviceModel.isEmpty ? "Apple Watch" : deviceModel,
+                "同步通道：Apple Watch → Apple 健康 → Mimi-AI-Fitness"
+            )
+        }
+
+        return (
+            DataSourceID.appleHealth.rawValue,
+            "Apple 健康 (\(sourceName))",
+            deviceModel.isEmpty ? sourceName : deviceModel,
+            nil
+        )
+    }
+}
+
 public struct HealthKitSyncResult: Sendable {
     public var connectionState: DataSourceConnectionState
     public var totalReadCount: Int
     public var newlyInsertedCount: Int
     public var watchReadCount: Int
+    public var miHomeReadCount: Int
     public var iPhoneReadCount: Int
     public var sleepRecords: [SleepRecord]
     public var dailyActivities: [DailyActivityRecord]
@@ -144,6 +187,7 @@ public final class HealthKitService: @unchecked Sendable {
                 totalReadCount: 0,
                 newlyInsertedCount: 0,
                 watchReadCount: 0,
+                miHomeReadCount: 0,
                 iPhoneReadCount: 0,
                 sleepRecords: [],
                 dailyActivities: [],
@@ -175,6 +219,7 @@ public final class HealthKitService: @unchecked Sendable {
                 totalReadCount: 0,
                 newlyInsertedCount: 0,
                 watchReadCount: 0,
+                miHomeReadCount: 0,
                 iPhoneReadCount: 0,
                 sleepRecords: [],
                 dailyActivities: [],
@@ -383,11 +428,13 @@ public final class HealthKitService: @unchecked Sendable {
         )
 
         let watchReadCount = samplesToInsert.filter { $0.sourceId == DataSourceID.appleWatch.rawValue }.count
+        let miHomeReadCount = samplesToInsert.filter { $0.sourceId == DataSourceID.miHome.rawValue }.count
         return HealthKitSyncResult(
             connectionState: connState,
             totalReadCount: totalRead,
             newlyInsertedCount: inserted,
             watchReadCount: watchReadCount,
+            miHomeReadCount: miHomeReadCount,
             iPhoneReadCount: 0,
             sleepRecords: sleepRes.records,
             dailyActivities: activities,
@@ -402,6 +449,7 @@ public final class HealthKitService: @unchecked Sendable {
             totalReadCount: 0,
             newlyInsertedCount: 0,
             watchReadCount: 0,
+            miHomeReadCount: 0,
             iPhoneReadCount: 0,
             sleepRecords: [],
             dailyActivities: [],
@@ -439,25 +487,29 @@ public final class HealthKitService: @unchecked Sendable {
                 }
                 let samples = (results as? [HKQuantitySample] ?? []).map { hkSample -> MetricSample in
                     let rawSourceName = hkSample.sourceRevision.source.name
+                    let bundleId = hkSample.sourceRevision.source.bundleIdentifier
                     let deviceModel = hkSample.device?.name ?? rawSourceName
-                    let isWatch = deviceModel.localizedCaseInsensitiveContains("Watch") || rawSourceName.localizedCaseInsensitiveContains("Watch")
-                    let sourceId = isWatch ? DataSourceID.appleWatch.rawValue : DataSourceID.appleHealth.rawValue
-                    let sourceLabel = isWatch ? "Apple Watch (经 Apple 健康)" : "Apple 健康 (\(rawSourceName))"
+                    let classified = HealthKitSourceClassifier.classify(
+                        sourceName: rawSourceName,
+                        bundleIdentifier: bundleId,
+                        deviceModel: deviceModel
+                    )
                     return MetricSample(
                         id: "hk_\(metric.rawValue)_\(hkSample.uuid.uuidString)",
                         metricType: metric,
                         value: hkSample.quantity.doubleValue(for: unit) * scale,
                         measuredAt: hkSample.startDate,
                         recordedAt: Date(),
-                        sourceId: sourceId,
-                        sourceName: sourceLabel,
-                        deviceName: deviceModel,
+                        sourceId: classified.sourceId,
+                        sourceName: classified.sourceName,
+                        deviceName: classified.deviceName,
                         sourceRecordId: hkSample.uuid.uuidString,
                         importMethod: .healthKit,
                         confidence: 1.0,
                         isManual: false,
                         isVerified: true,
-                        syncStatus: .synced
+                        syncStatus: .synced,
+                        notes: classified.notes
                     )
                 }
                 continuation.resume(returning: (samples, nil))

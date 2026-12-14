@@ -1,13 +1,10 @@
 import Foundation
 
 public enum DataSourceCategory: String, CaseIterable, Identifiable, Sendable {
-    case appleEcosystem = "1. Apple 生态"
-    case xiaomiDevices = "2. 小米设备"
-    case otherSmartDevices = "3. 其他智能设备"
-    case manualEntry = "4. 手动录入"
-    case imageRecognition = "5. 图片识别"
-    case fileImport = "6. 文件导入"
-    case appInternal = "7. App 内部数据"
+    case appleEcosystem = "Apple 生态"
+    case xiaomiEcosystem = "小米生态"
+    case otherSmartDevices = "其他智能设备"
+    case manualAndLocal = "手动及本地来源"
 
     public var id: String { rawValue }
 }
@@ -16,8 +13,12 @@ public enum DataSourceCategory: String, CaseIterable, Identifiable, Sendable {
 public enum DataSourceID: String, Codable, CaseIterable, Identifiable, Sendable {
     case appleHealth = "apple_health"
     case appleWatch = "apple_watch"
+    case miHome = "mi_home"
     case xiaomiHealth = "xiaomi_health"
     case xiaomiScale = "xiaomi_scale"
+    case huaweiHealth = "huawei_health"
+    case garmin = "garmin"
+    case fitbit = "fitbit"
     case otherSmartScale = "other_smart_scale"
     case otherWearables = "other_wearables"
     case manualEntry = "manual_entry"
@@ -31,11 +32,11 @@ public enum DataSourceID: String, Codable, CaseIterable, Identifiable, Sendable 
 
     public var id: String { rawValue }
 
-    /// 数据来源中心展示的 10 个核心来源
+    /// 数据来源中心展示的全部 14 个分类来源
     public static let activeCenterSources: [DataSourceID] = [
         .appleHealth, .appleWatch,
-        .xiaomiHealth, .xiaomiScale,
-        .otherSmartScale, .otherWearables,
+        .miHome, .xiaomiHealth, .xiaomiScale,
+        .huaweiHealth, .garmin, .fitbit, .otherSmartScale, .otherWearables,
         .manualEntry, .visionOCR, .fileImport, .appInternal
     ]
 
@@ -46,18 +47,12 @@ public enum DataSourceID: String, Codable, CaseIterable, Identifiable, Sendable 
         switch self {
         case .appleHealth, .appleWatch, .iPhone:
             return .appleEcosystem
-        case .xiaomiHealth, .xiaomiScale:
-            return .xiaomiDevices
-        case .otherSmartScale, .otherWearables, .otherDevice, .otherFitnessApp:
+        case .miHome, .xiaomiHealth, .xiaomiScale:
+            return .xiaomiEcosystem
+        case .huaweiHealth, .garmin, .fitbit, .otherSmartScale, .otherWearables, .otherDevice, .otherFitnessApp:
             return .otherSmartDevices
-        case .manualEntry:
-            return .manualEntry
-        case .visionOCR:
-            return .imageRecognition
-        case .fileImport:
-            return .fileImport
-        case .appInternal:
-            return .appInternal
+        case .manualEntry, .visionOCR, .fileImport, .appInternal:
+            return .manualAndLocal
         }
     }
 
@@ -74,10 +69,14 @@ public enum DataSourceID: String, Codable, CaseIterable, Identifiable, Sendable 
         switch self {
         case .appleHealth: return "Apple 健康"
         case .appleWatch: return "Apple Watch"
-        case .xiaomiHealth: return "小米运动健康 / 小米运动"
+        case .miHome: return "米家（Mi Home）"
+        case .xiaomiHealth: return "小米运动健康"
         case .xiaomiScale: return "小米体脂秤"
+        case .huaweiHealth: return "华为运动健康"
+        case .garmin: return "Garmin"
+        case .fitbit: return "Fitbit"
         case .otherSmartScale: return "其他智能体脂秤"
-        case .otherWearables: return "其他运动手环与手表"
+        case .otherWearables: return "其他运动手环和智能手表"
         case .manualEntry: return "手动录入"
         case .visionOCR: return "图片 OCR"
         case .fileImport: return "文件导入"
@@ -92,8 +91,12 @@ public enum DataSourceID: String, Codable, CaseIterable, Identifiable, Sendable 
         switch self {
         case .appleHealth: return "heart.text.square.fill"
         case .appleWatch: return "applewatch"
+        case .miHome: return "house.circle.fill"
         case .xiaomiHealth: return "figure.run.circle.fill"
         case .xiaomiScale: return "scalemass.fill"
+        case .huaweiHealth: return "heart.circle.fill"
+        case .garmin: return "applewatch.radiowaves.left.and.right"
+        case .fitbit: return "waveform.path.ecg.rectangle.fill"
         case .otherSmartScale: return "scalemass"
         case .otherWearables: return "sensor.tag.radiowaves.forward.fill"
         case .manualEntry: return "square.and.pencil"
@@ -109,18 +112,22 @@ public enum DataSourceID: String, Codable, CaseIterable, Identifiable, Sendable 
     public var defaultPriorityOrder: Int {
         switch self {
         case .xiaomiScale: return 0
-        case .appleWatch: return 1
-        case .appleHealth: return 2
-        case .visionOCR: return 3
-        case .manualEntry: return 4
-        case .fileImport: return 5
-        case .appInternal: return 6
-        case .xiaomiHealth: return 7
-        case .otherSmartScale: return 8
-        case .otherWearables: return 9
-        case .iPhone: return 10
-        case .otherDevice: return 11
-        case .otherFitnessApp: return 12
+        case .miHome: return 1
+        case .appleWatch: return 2
+        case .appleHealth: return 3
+        case .visionOCR: return 4
+        case .manualEntry: return 5
+        case .fileImport: return 6
+        case .appInternal: return 7
+        case .xiaomiHealth: return 8
+        case .huaweiHealth: return 9
+        case .garmin: return 10
+        case .fitbit: return 11
+        case .otherSmartScale: return 12
+        case .otherWearables: return 13
+        case .iPhone: return 14
+        case .otherDevice: return 15
+        case .otherFitnessApp: return 16
         }
     }
 }
@@ -174,6 +181,7 @@ public enum DataSourceConnectionState: String, Codable, CaseIterable, Sendable {
     case noData = "no_data"
     case syncFailed = "sync_failed"
     case manualOnly = "manual_only"
+    case indirectOnly = "indirect_only"
     case partiallyAvailable = "partially_available"
     case disabled = "disabled"
 
@@ -188,6 +196,7 @@ public enum DataSourceConnectionState: String, Codable, CaseIterable, Sendable {
         case .noData: return "暂无数据"
         case .syncFailed: return "同步失败"
         case .manualOnly: return "仅支持手动导入"
+        case .indirectOnly: return "仅支持间接同步"
         case .partiallyAvailable: return "部分可用"
         case .disabled: return "已停用"
         }

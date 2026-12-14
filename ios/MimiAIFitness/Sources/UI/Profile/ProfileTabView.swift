@@ -90,6 +90,13 @@ struct DataSourceCenterView: View {
 
     var body: some View {
         List {
+            // 顶部数据概览区域（现代 iOS 原生设计风格）
+            Section {
+                topOverviewCard
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+
             ForEach(DataSourceCategory.allCases) { category in
                 let items = sources(in: category)
                 if !items.isEmpty {
@@ -215,17 +222,93 @@ struct DataSourceCenterView: View {
         }
     }
 
+    private var topOverviewCard: some View {
+        let connectedCount = appState.dataSources.filter {
+            $0.connectionState == .connected || $0.connectionState == .syncSucceeded || $0.connectionState == .noData || $0.connectionState == .partiallyAvailable
+        }.count
+        let availableCount = appState.dataSources.filter { $0.connectionState != .disabled && $0.connectionState != .unconfigured }.count
+        let totalRecords = appState.dataSources.reduce(0) { $0 + $1.recordCount }
+        let latestSync = appState.syncHistory.first
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("健康数据汇总中心")
+                        .font(.title3.bold())
+                    Text("多设备与本地记录统一去重聚合")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    Task { await appState.syncHealthKit() }
+                } label: {
+                    HStack(spacing: 4) {
+                        if appState.isSyncingHealthKit {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                        }
+                        Text(appState.isSyncingHealthKit ? "同步中" : "立即同步")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(appState.isSyncingHealthKit)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                MetricTile(title: "已连接 / 可用来源", valueText: "\(connectedCount) / \(availableCount)", subtitle: "共 \(appState.dataSources.count) 类来源", accent: MimiTheme.accentEmerald)
+                MetricTile(title: "已汇总记录数", valueText: "\(totalRecords) 条", subtitle: "保留原始设备溯源", accent: MimiTheme.accentCyan)
+                MetricTile(
+                    title: "最近同步时间",
+                    valueText: latestSync?.syncedAt.formatted(date: .omitted, time: .shortened) ?? "尚未同步",
+                    subtitle: latestSync?.syncedAt.formatted(date: .abbreviated, time: .omitted) ?? "点击立即同步",
+                    accent: MimiTheme.accentViolet
+                )
+                MetricTile(
+                    title: "最近同步条数",
+                    valueText: latestSync.map { "\($0.readCount) 条" } ?? "--",
+                    subtitle: latestSync.map { "新增入库 \($0.insertedCount) 条" } ?? "等待首次同步",
+                    accent: MimiTheme.accentAmber
+                )
+            }
+        }
+        .padding(16)
+        .background(
+            LinearGradient(
+                colors: [MimiTheme.accentCyan.opacity(0.14), MimiTheme.cardBackground],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(MimiTheme.accentCyan.opacity(0.25), lineWidth: 1)
+        )
+        .padding(.vertical, 4)
+    }
+
     @ViewBuilder
     private func sourceRow(_ src: DataSourceInfo) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             NavigationLink {
-                DataSourceDetailView(source: src)
+                if src.sourceId == DataSourceID.miHome.rawValue {
+                    MiHomeDetailView(source: src)
+                } else {
+                    DataSourceDetailView(source: src)
+                }
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: src.iconName)
-                        .font(.title2)
-                        .foregroundStyle(colorForState(src.connectionState))
-                        .frame(width: 32)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(iconTint(for: src.sourceId).opacity(0.16))
+                            .frame(width: 38, height: 38)
+                        Image(systemName: src.iconName)
+                            .font(.title3)
+                            .foregroundStyle(iconTint(for: src.sourceId))
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(src.sourceName).font(.subheadline.bold())
                         Text(src.deviceName)
@@ -254,7 +337,7 @@ struct DataSourceCenterView: View {
 
             // 快捷连接 / 导入入口
             HStack(spacing: 8) {
-                if src.sourceId == DataSourceID.appleHealth.rawValue || src.sourceId == DataSourceID.appleWatch.rawValue {
+                if src.sourceId == DataSourceID.appleHealth.rawValue || src.sourceId == DataSourceID.appleWatch.rawValue || src.sourceId == DataSourceID.miHome.rawValue {
                     Button {
                         Task { await appState.syncHealthKit() }
                     } label: {
@@ -264,6 +347,9 @@ struct DataSourceCenterView: View {
                     .controlSize(.small)
                     .disabled(appState.isSyncingHealthKit || src.connectionState == .disabled)
                 } else if src.sourceId == DataSourceID.xiaomiHealth.rawValue
+                            || src.sourceId == DataSourceID.huaweiHealth.rawValue
+                            || src.sourceId == DataSourceID.garmin.rawValue
+                            || src.sourceId == DataSourceID.fitbit.rawValue
                             || src.sourceId == DataSourceID.otherSmartScale.rawValue
                             || src.sourceId == DataSourceID.otherWearables.rawValue
                             || src.sourceId == DataSourceID.fileImport.rawValue {
@@ -296,15 +382,122 @@ struct DataSourceCenterView: View {
         .padding(.vertical, 4)
     }
 
+    private func iconTint(for sourceId: String) -> Color {
+        switch sourceId {
+        case DataSourceID.appleHealth.rawValue: return MimiTheme.accentCoral
+        case DataSourceID.appleWatch.rawValue: return MimiTheme.accentCyan
+        case DataSourceID.miHome.rawValue: return MimiTheme.accentEmerald
+        case DataSourceID.xiaomiHealth.rawValue, DataSourceID.xiaomiScale.rawValue: return MimiTheme.accentAmber
+        case DataSourceID.visionOCR.rawValue, DataSourceID.fileImport.rawValue: return MimiTheme.accentViolet
+        default: return MimiTheme.accentCyan
+        }
+    }
+
     private func colorForState(_ state: DataSourceConnectionState) -> Color {
         switch state {
         case .connected, .syncSucceeded: return MimiTheme.accentEmerald
         case .unconfigured, .disconnected: return .secondary
-        case .awaitingAuthorization, .partiallyAvailable, .manualOnly: return MimiTheme.accentAmber
+        case .awaitingAuthorization, .partiallyAvailable, .manualOnly, .indirectOnly: return MimiTheme.accentAmber
         case .syncing: return MimiTheme.accentCyan
         case .noData: return MimiTheme.accentViolet
         case .syncFailed: return MimiTheme.accentCoral
         case .disabled: return .gray
+        }
+    }
+}
+
+// MARK: - 米家（Mi Home）专属详情与间接同步页面
+
+struct MiHomeDetailView: View {
+    @EnvironmentObject private var appState: AppState
+    @State var source: DataSourceInfo
+    @State private var showFileImport = false
+    @State private var showOCR = false
+    @State private var showManual = false
+
+    private let supportedDevices = [
+        "小米体重秤 S200",
+        "小米体脂秤 S400",
+        "小米体脂秤 S400 Pro",
+        "小米八电极体脂秤 S800",
+        "其他兼容米家健康设备"
+    ]
+
+    var body: some View {
+        Form {
+            Section("米家（Mi Home）概览") {
+                LabeledContent("当前状态", value: source.connectionState.displayName)
+                LabeledContent("同步通道", value: "米家 → Apple 健康 → Mimi-AI-Fitness")
+                LabeledContent("已读取米家记录", value: "\(source.recordCount) 条")
+                LabeledContent("最近同步时间", value: source.lastSyncAt?.formatted(date: .abbreviated, time: .shortened) ?? "尚未同步")
+            }
+
+            Section("支持设备型号（按实际设备支持读取）") {
+                ForEach(supportedDevices, id: \.self) { dev in
+                    HStack {
+                        Image(systemName: "scalemass.fill").foregroundStyle(MimiTheme.accentEmerald)
+                        Text(dev).font(.subheadline)
+                    }
+                }
+                Text("支持指标：体重、BMI、体脂率、肌肉量、骨骼肌量、水分率、内脏脂肪等级、基础代谢率及其他设备实际写入的指标。型号不支持的指标不会显示为已同步。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("授权设置说明（无需输入小米账号密码）") {
+                Text("1. 打开 iPhone 上的「米家」App，完成体脂秤/体重秤测量并同步。\n2. 在米家 App「我的 → 设置/隐私权限」中开启「Apple 健康」数据写入权限。\n3. 回到 Mimi-AI-Fitness 点击下方「立即同步」，系统将自动识别米家写入的记录并标记为「米家」。\n注：若 HealthKit 未提供原始米家来源标识，系统将如实标记为「Apple 健康」，绝不伪造米家来源。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("同步与替代导入方式") {
+                Button {
+                    Task {
+                        await appState.syncHealthKit()
+                        if let updated = appState.dataSources.first(where: { $0.sourceId == DataSourceID.miHome.rawValue }) {
+                            source = updated
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Label("立即通过 Apple 健康同步", systemImage: "arrow.triangle.2.circlepath")
+                        Spacer()
+                        if appState.isSyncingHealthKit { ProgressView() }
+                    }
+                }
+                .disabled(appState.isSyncingHealthKit)
+
+                Button { showOCR = true } label: {
+                    Label("上传体脂秤报告截图（Vision OCR）", systemImage: "doc.text.viewfinder")
+                }
+                Button { showFileImport = true } label: {
+                    Label("导入 CSV / JSON / TXT 文件", systemImage: "doc.badge.plus")
+                }
+                Button { showManual = true } label: {
+                    Label("手动录入 19 项身体成分", systemImage: "square.and.pencil")
+                }
+            }
+
+            Section("连接问题诊断与历史") {
+                Text(source.lastSyncMessage ?? "米家暂无官方第三方 iOS 开放直连 API，当前通过 Apple 健康间接同步。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                NavigationLink {
+                    SourceHistoryView(sourceId: DataSourceID.miHome.rawValue, sourceName: "米家")
+                } label: {
+                    Label("查看已读取的米家历史记录（\(source.recordCount) 条）", systemImage: "clock.arrow.circlepath")
+                }
+            }
+        }
+        .navigationTitle("米家（Mi Home）")
+        .sheet(isPresented: $showFileImport) {
+            UniversalFileImportSheet(targetSourceId: DataSourceID.miHome.rawValue, targetSourceName: "米家")
+        }
+        .sheet(isPresented: $showOCR) {
+            XiaomiScaleImportSheet()
+        }
+        .sheet(isPresented: $showManual) {
+            Manual19MetricsSheet()
         }
     }
 }

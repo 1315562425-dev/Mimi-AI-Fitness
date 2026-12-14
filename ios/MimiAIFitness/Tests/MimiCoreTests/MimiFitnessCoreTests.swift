@@ -199,12 +199,13 @@ final class MimiFitnessCoreTests: XCTestCase {
         let repo = try makeInMemoryRepo()
         let engine = DataSourcePriorityEngine(repository: repo)
 
-        // 1. 扩展后保留 10 个核心来源
+        // 1. 扩展后保留 14 个核心来源
         let initialSources = try engine.buildAllDataSourcesInfo(isHealthKitAvailable: true)
-        XCTAssertEqual(initialSources.count, 10)
+        XCTAssertEqual(initialSources.count, 14)
         let byId = Dictionary(uniqueKeysWithValues: initialSources.map { ($0.sourceId, $0) })
         XCTAssertEqual(byId[DataSourceID.appleHealth.rawValue]?.connectionState, .awaitingAuthorization)
         XCTAssertEqual(byId[DataSourceID.appleWatch.rawValue]?.connectionState, .awaitingAuthorization)
+        XCTAssertEqual(byId[DataSourceID.miHome.rawValue]?.connectionState, .indirectOnly)
         XCTAssertEqual(byId[DataSourceID.xiaomiScale.rawValue]?.connectionState, .manualOnly)
         XCTAssertEqual(byId[DataSourceID.manualEntry.rawValue]?.connectionState, .connected)
         XCTAssertEqual(byId[DataSourceID.visionOCR.rawValue]?.connectionState, .connected)

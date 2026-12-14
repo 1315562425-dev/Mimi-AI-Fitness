@@ -226,6 +226,28 @@ public final class AppState: ObservableObject {
             )
             try repository.saveDataSourceState(watchInfo)
 
+            let miHomeTotal = (try? repository.countSamples(bySourceId: DataSourceID.miHome.rawValue)) ?? 0
+            let miHomeState: DataSourceConnectionState = {
+                if result.connectionState == .syncFailed { return .syncFailed }
+                if result.connectionState == .unconfigured { return .unconfigured }
+                return (result.miHomeReadCount > 0 || miHomeTotal > 0) ? .syncSucceeded : .indirectOnly
+            }()
+            let miHomeInfo = DataSourceInfo(
+                sourceId: DataSourceID.miHome.rawValue,
+                sourceName: DataSourceID.miHome.displayName,
+                deviceName: "米家 → Apple 健康 → Mimi-AI-Fitness",
+                iconName: DataSourceID.miHome.systemIconName,
+                connectionState: miHomeState,
+                supportedMetrics: [.weight, .bmi, .bodyFatPercent, .muscleMass, .skeletalMuscleMass, .bodyWaterPercent, .visceralFatLevel, .bmr],
+                lastSyncAt: now,
+                readPermission: result.readPermission,
+                writePermission: .unavailable,
+                lastSyncMessage: miHomeState == .syncSucceeded
+                    ? "已通过「米家 → Apple 健康」链路读取米家记录（累计 \(miHomeTotal) 条）。"
+                    : "仅支持通过 Apple 健康间接同步。若暂无米家数据，请在米家 App 中开启 Apple 健康写入权限，或使用 OCR / CSV 导入。"
+            )
+            try repository.saveDataSourceState(miHomeInfo)
+
             let historyEntry = SyncHistoryEntry(
                 sourceId: DataSourceID.appleHealth.rawValue,
                 sourceName: DataSourceID.appleHealth.displayName,
