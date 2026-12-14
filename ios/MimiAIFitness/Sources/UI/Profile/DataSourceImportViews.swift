@@ -230,7 +230,7 @@ struct GeneralOCRImportSheet: View {
         guard let cgImage = image.cgImage else { return }
         let lines: [String] = await withCheckedContinuation { continuation in
             let req = VNRecognizeTextRequest { request, _ in
-                let obs = request.results as? [VNRecognizeTextObservation] ?? []
+                let obs = request.results as? [VNRecognizedTextObservation] ?? []
                 continuation.resume(returning: obs.compactMap { $0.topCandidates(1).first?.string })
             }
             req.recognitionLanguages = ["zh-Hans", "en-US"]
