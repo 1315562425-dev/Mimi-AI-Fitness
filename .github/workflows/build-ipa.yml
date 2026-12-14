@@ -26,16 +26,23 @@ jobs:
         working-directory: ios/MimiAIFitness
         run: swift test --parallel
 
-      - name: Install XcodeGen and ldid
+      - name: Install XcodeGen and Procursus ldid
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
             brew install xcodegen
           fi
-          if ! command -v ldid >/dev/null 2>&1; then
-            brew install ldid
-          fi
           xcodegen --version
+          ARCH=$(uname -m)
+          if [ "$ARCH" = "arm64" ]; then
+            LDID_URL="https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_arm64"
+          else
+            LDID_URL="https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64"
+          fi
+          curl -fsSL "$LDID_URL" -o /tmp/ldid
+          chmod +x /tmp/ldid
+          sudo mv /tmp/ldid /usr/local/bin/ldid
           which ldid
+          ldid 2>&1 | head -n 3 || true
 
       - name: Generate Xcode project
         working-directory: ios/MimiAIFitness
@@ -67,10 +74,9 @@ jobs:
           ls -la "$APP_DIR/$EXEC_NAME"
           tr -d '\r' < Resources/MimiAIFitness.entitlements > build/clean.entitlements
           plutil -lint build/clean.entitlements
-          codesign --remove-signature "$APP_DIR/$EXEC_NAME" || true
-          ldid -Sbuild/clean.entitlements "$APP_DIR/$EXEC_NAME"
+          /usr/local/bin/ldid -Sbuild/clean.entitlements "$APP_DIR/$EXEC_NAME"
           echo "=== Immediate ldid -e check ==="
-          ldid -e "$APP_DIR/$EXEC_NAME"
+          /usr/local/bin/ldid -e "$APP_DIR/$EXEC_NAME"
           (cd build/ipa && zip -r ../MimiAIFitness-Final.ipa Payload)
 
       - name: Verify Entitlements and Info.plist inside Final IPA
@@ -92,7 +98,7 @@ jobs:
           echo "=== Mach-O Binary Info ==="
           file "$VERIFY_APP/$EXEC_NAME"
           echo "=== ldid -e Embedded Entitlements ==="
-          ENTS_OUTPUT=$(ldid -e "$VERIFY_APP/$EXEC_NAME")
+          ENTS_OUTPUT=$(/usr/local/bin/ldid -e "$VERIFY_APP/$EXEC_NAME")
           echo "$ENTS_OUTPUT"
           echo "$ENTS_OUTPUT" | grep -q "com.apple.developer.healthkit"
           echo "$ENTS_OUTPUT" | grep -A1 "com.apple.developer.healthkit" | grep -q "<true/>"
