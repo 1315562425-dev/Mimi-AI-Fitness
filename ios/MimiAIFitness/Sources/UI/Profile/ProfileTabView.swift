@@ -3,66 +3,281 @@ import UniformTypeIdentifiers
 
 struct ProfileTabView: View {
     @EnvironmentObject private var appState: AppState
+    @State private var isDeepSeekConnected = false
+
+    private var currentStageGoalText: String {
+        if let activeGoal = appState.goals.first {
+            return activeGoal.title
+        }
+        if let activePlan = appState.activeWorkoutPlan {
+            return activePlan.style.rawValue
+        }
+        return "健康体魄管理"
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("个人档案") {
+            ScrollView {
+                VStack(spacing: MimiTheme.cardSpacing) {
                     HStack {
-                        Image(systemName: "person.crop.circle.fill")
-                            .font(.largeTitle)
-                            .foregroundStyle(MimiTheme.accentCyan)
-                        VStack(alignment: .leading) {
-                            Text(appState.userProfile.name).font(.headline)
-                            Text("\(appState.userProfile.gender.rawValue) · \(appState.userProfile.age)岁 · \(String(format: "%.1f", appState.userProfile.heightCm))cm")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        Text("我的")
+                            .font(MimiTheme.pageTitleFont)
+                            .tracking(MimiTheme.pageTitleTracking)
+                            .foregroundStyle(MimiTheme.heroStart)
+                        Spacer()
+                    }
+                    .padding(.top, 4)
+
+                    sportsProfileCard
+
+                    managementCenterCard
+
+                    privacyNoticeCard
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 20)
+            }
+            .background(MimiTheme.pageBackground.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
+            .onAppear {
+                isDeepSeekConnected = KeychainService.loadDeepSeekAPIKey() != nil
+            }
+        }
+    }
+
+    private var sportsProfileCard: some View {
+        ZStack(alignment: .topTrailing) {
+            MimiTheme.heroGradient
+
+            Circle()
+                .fill(MimiTheme.aiIndigo.opacity(0.24))
+                .frame(width: 140, height: 140)
+                .blur(radius: 36)
+                .offset(x: 30, y: -30)
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [MimiTheme.aiIndigo, MimiTheme.bodyBlue],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 56, height: 56)
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(appState.userProfile.name)
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(.white)
+
+                        HStack(spacing: 6) {
+                            profileTagPill(appState.userProfile.gender.rawValue)
+                            profileTagPill("\(appState.userProfile.age)岁")
+                            profileTagPill("\(String(format: "%.0f", appState.userProfile.heightCm))cm")
                         }
                     }
+
+                    Spacer()
                 }
 
-                Section("核心管理中心") {
-                    NavigationLink {
-                        DataSourceCenterView()
-                    } label: {
-                        Label("数据来源与权限", systemImage: "externaldrive.connected.to.line.below.fill")
-                    }
+                Rectangle()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(height: 0.5)
 
-                    NavigationLink {
-                        AICoachView()
-                    } label: {
-                        Label("DeepSeek AI 私人教练", systemImage: "brain.head.profile")
-                    }
-
-                    NavigationLink {
-                        GoalsManagementView()
-                    } label: {
-                        Label("目标管理", systemImage: "target")
-                    }
-
-                    NavigationLink {
-                        HealthSafetyView()
-                    } label: {
-                        Label("健康安全与个性化限制", systemImage: "cross.case.fill")
-                    }
-
-                    NavigationLink {
-                        DataManagementView()
-                    } label: {
-                        Label("数据管理中心（备份 / 导出 / 回收站）", systemImage: "archivebox.fill")
-                    }
-                }
-
-                Section("架构与隐私说明") {
-                    Text("• 基础功能完全离线可用，所有健康数据默认保存在本机 SQLite 数据库。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("• DeepSeek AI 仅作为分析服务，绝不伪装为原始健康数据来源；调用前可预览发送摘要。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Image(systemName: "flag.checkered")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(MimiTheme.nutritionGreen)
+                    Text("当前阶段目标：\(currentStageGoalText)")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.88))
+                    Spacer()
                 }
             }
-            .navigationTitle("我的")
+            .padding(18)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: MimiTheme.cardCornerRadius, style: .continuous))
+        .shadow(color: MimiTheme.heroStart.opacity(0.16), radius: 12, x: 0, y: 6)
+    }
+
+    private func profileTagPill(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.white.opacity(0.14))
+            .foregroundStyle(Color.white.opacity(0.92))
+            .clipShape(Capsule())
+    }
+
+    private var managementCenterCard: some View {
+        TechCard(title: "核心管理中心") {
+            VStack(spacing: 0) {
+                NavigationLink {
+                    DataSourceCenterView()
+                } label: {
+                    managementRow(
+                        title: "数据来源与权限",
+                        subtitle: "Apple 健康 · 体脂秤 · OCR",
+                        icon: "externaldrive.connected.to.line.below.fill",
+                        iconBg: MimiTheme.bodyBlue
+                    )
+                }
+                .buttonStyle(.plain)
+
+                rowDivider
+
+                NavigationLink {
+                    AICoachView()
+                } label: {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [MimiTheme.aiIndigo, Color(hex: 0x818CF8)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 36, height: 36)
+                            Image(systemName: "brain.head.profile")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("DeepSeek AI 私人教练")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(MimiTheme.heroStart)
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(isDeepSeekConnected ? MimiTheme.nutritionGreen : Color.secondary.opacity(0.5))
+                                    .frame(width: 6, height: 6)
+                                Text(isDeepSeekConnected ? "已连接 · Keychain 加密" : "未配置 API Key")
+                                    .font(.caption)
+                                    .foregroundStyle(isDeepSeekConnected ? MimiTheme.nutritionGreen : .secondary)
+                            }
+                        }
+
+                        Spacer()
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary.opacity(0.7))
+                    }
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                rowDivider
+
+                NavigationLink {
+                    GoalsManagementView()
+                } label: {
+                    managementRow(
+                        title: "目标管理",
+                        subtitle: "体重 / 体脂 / 热量目标",
+                        icon: "target",
+                        iconBg: MimiTheme.trainingOrange
+                    )
+                }
+                .buttonStyle(.plain)
+
+                rowDivider
+
+                NavigationLink {
+                    HealthSafetyView()
+                } label: {
+                    managementRow(
+                        title: "健康安全与个性化限制",
+                        subtitle: "伤病禁忌与安全阈值",
+                        icon: "cross.case.fill",
+                        iconBg: MimiTheme.nutritionGreen
+                    )
+                }
+                .buttonStyle(.plain)
+
+                rowDivider
+
+                NavigationLink {
+                    DataManagementView()
+                } label: {
+                    managementRow(
+                        title: "数据管理中心",
+                        subtitle: "本地备份 / 导出 / 回收站",
+                        icon: "archivebox.fill",
+                        iconBg: Color(hex: 0x64748B)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func managementRow(
+        title: String,
+        subtitle: String,
+        icon: String,
+        iconBg: Color
+    ) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(iconBg)
+                    .frame(width: 36, height: 36)
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(MimiTheme.heroStart)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary.opacity(0.7))
+        }
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(MimiTheme.hairlineDivider)
+            .frame(height: 0.5)
+            .padding(.leading, 48)
+    }
+
+    private var privacyNoticeCard: some View {
+        TechCard(title: "架构与隐私说明") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("• 基础功能完全离线可用，所有健康数据默认保存在本机 SQLite 数据库。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("• DeepSeek AI 仅作为分析服务，绝不伪装为原始健康数据来源；调用前可预览发送摘要。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

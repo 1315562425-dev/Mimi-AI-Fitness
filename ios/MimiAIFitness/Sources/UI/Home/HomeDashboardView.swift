@@ -240,7 +240,7 @@ struct HomeDashboardView: View {
         let sourceText = currentSample?.sourceName ?? "暂无记录"
         let delta = summary?.todayDelta ?? summary?.weekDelta
         let historyValues = (summary?.history ?? [])
-            .sorted { $0.timestamp < $1.timestamp }
+            .sorted { $0.measuredAt < $1.measuredAt }
             .suffix(10)
             .map(\.value)
 

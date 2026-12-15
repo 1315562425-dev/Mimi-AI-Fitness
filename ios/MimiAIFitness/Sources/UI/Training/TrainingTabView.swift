@@ -13,12 +13,60 @@ struct TrainingTabView: View {
     @EnvironmentObject private var appState: AppState
     @State private var selectedSubTab: TrainingSubTab = .plans
     @State private var showCreatePlanSheet = false
+    @State private var presetPlanStyle: WorkoutPlanStyle = .abSplit
     @State private var showFreeWorkoutSheet = false
     @State private var activePlanDayForWorkout: WorkoutDaySchedule?
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                HStack(alignment: .center) {
+                    Text("训练系统")
+                        .font(MimiTheme.pageTitleFont)
+                        .tracking(MimiTheme.pageTitleTracking)
+                        .foregroundStyle(MimiTheme.heroStart)
+
+                    Spacer()
+
+                    HStack(spacing: 8) {
+                        Button {
+                            presetPlanStyle = .abSplit
+                            showCreatePlanSheet = true
+                        } label: {
+                            Image(systemName: "calendar.badge.plus")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(MimiTheme.heroStart)
+                                .frame(width: 34, height: 34)
+                                .background(MimiTheme.cardBackground)
+                                .clipShape(Circle())
+                                .shadow(color: MimiTheme.cardShadowColor, radius: 6, x: 0, y: 2)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            showFreeWorkoutSheet = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text("开练")
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(MimiTheme.trainingOrange)
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                            .shadow(color: MimiTheme.trainingOrange.opacity(0.28), radius: 8, x: 0, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+                .background(MimiTheme.pageBackground)
+
                 Picker("训练模块", selection: $selectedSubTab) {
                     ForEach(TrainingSubTab.allCases) { tab in
                         Text(tab.rawValue).tag(tab)
@@ -27,9 +75,10 @@ struct TrainingTabView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+                .background(MimiTheme.pageBackground)
 
                 ScrollView {
-                    VStack(spacing: 16) {
+                    VStack(spacing: MimiTheme.cardSpacing) {
                         switch selectedSubTab {
                         case .plans:
                             plansSection
@@ -39,27 +88,16 @@ struct TrainingTabView: View {
                             TrainingAnalyticsView()
                         }
                     }
-                    .padding(16)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 20)
                 }
                 .background(MimiTheme.pageBackground)
             }
-            .navigationTitle("训练系统")
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        showCreatePlanSheet = true
-                    } label: {
-                        Label("新建计划", systemImage: "calendar.badge.plus")
-                    }
-                    Button {
-                        showFreeWorkoutSheet = true
-                    } label: {
-                        Label("快速开练", systemImage: "play.circle.fill")
-                    }
-                }
-            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showCreatePlanSheet) {
-                CreateWorkoutPlanSheet()
+                CreateWorkoutPlanSheet(initialStyle: presetPlanStyle)
             }
             .sheet(isPresented: $showFreeWorkoutSheet) {
                 ActiveWorkoutSessionSheet(initialTitle: "自由力量训练", plannedExercises: [])
@@ -71,17 +109,9 @@ struct TrainingTabView: View {
     }
 
     private var plansSection: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: MimiTheme.cardSpacing) {
             if appState.workoutPlans.isEmpty {
-                TechCard(title: "开始您的训练计划") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("尚未创建训练计划，可一键生成「增肌减脂」「AB 训练」「上下肢」或「全身训练」模板，也可以随时直接开始自由训练。")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Button("创建训练计划") { showCreatePlanSheet = true }
-                            .buttonStyle(.borderedProminent)
-                    }
-                }
+                emptyPlanHeroCard
             } else {
                 ForEach(appState.workoutPlans) { plan in
                     TechCard(title: plan.name, subtitle: "\(plan.style.rawValue) · \(plan.cycleDays)天周期") {
@@ -103,12 +133,14 @@ struct TrainingTabView: View {
                                 }
                             ))
                             .font(.subheadline)
+                            .tint(MimiTheme.trainingOrange)
 
-                            ForEach(plan.days) { day in
+                            ForEach(Array(plan.days.enumerated()), id: \.element.id) { index, day in
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text("Day \(day.dayIndex) · \(day.title)")
                                             .font(.subheadline.bold())
+                                            .foregroundStyle(MimiTheme.heroStart)
                                         if day.isRestDay {
                                             Text("主动恢复与拉伸").font(.caption).foregroundStyle(.secondary)
                                         } else {
@@ -120,14 +152,27 @@ struct TrainingTabView: View {
                                     }
                                     Spacer()
                                     if !day.isRestDay {
-                                        Button("开练") {
+                                        Button {
                                             activePlanDayForWorkout = day
+                                        } label: {
+                                            Text("开练")
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .padding(.horizontal, 14)
+                                                .padding(.vertical, 6)
+                                                .background(MimiTheme.trainingOrange)
+                                                .foregroundStyle(.white)
+                                                .clipShape(Capsule())
                                         }
-                                        .buttonStyle(.borderedProminent)
-                                        .controlSize(.small)
+                                        .buttonStyle(.plain)
                                     }
                                 }
-                                Divider()
+                                .padding(.vertical, 4)
+
+                                if index < plan.days.count - 1 {
+                                    Rectangle()
+                                        .fill(MimiTheme.hairlineDivider)
+                                        .frame(height: 0.5)
+                                }
                             }
                         }
                     }
@@ -138,33 +183,151 @@ struct TrainingTabView: View {
                 if appState.workoutSessions.isEmpty {
                     Text("暂无训练记录").font(.subheadline).foregroundStyle(.secondary)
                 } else {
-                    ForEach(appState.workoutSessions.prefix(10)) { s in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.title).font(.subheadline.bold())
-                                Text("\(s.startedAt.formatted(date: .abbreviated, time: .shortened)) · \(s.durationMinutes)分钟 · \(s.sets.count)组")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                    VStack(spacing: 0) {
+                        let recent = Array(appState.workoutSessions.prefix(10))
+                        ForEach(Array(recent.enumerated()), id: \.element.id) { index, s in
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(MimiTheme.trainingOrange.opacity(0.12))
+                                        .frame(width: 42, height: 42)
+                                    Image(systemName: "dumbbell.fill")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(MimiTheme.trainingOrange)
+                                }
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(s.title)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(MimiTheme.heroStart)
+                                    Text("\(s.startedAt.formatted(date: .abbreviated, time: .shortened)) · \(s.sets.count)组")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                Spacer()
+
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    MetricNumberDisplay(
+                                        valueText: "\(Int(s.totalVolumeKg))",
+                                        unitText: "kg",
+                                        font: .system(size: 17, weight: .bold, design: .rounded),
+                                        valueColor: MimiTheme.trainingOrange
+                                    )
+                                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                                        Text("\(s.durationMinutes)")
+                                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                                            .monospacedDigit()
+                                            .foregroundStyle(MimiTheme.heroStart)
+                                        Text("分钟")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
                             }
-                            Spacer()
-                            Text("\(Int(s.totalVolumeKg)) kg")
-                                .font(.subheadline.monospacedDigit().bold())
-                                .foregroundStyle(MimiTheme.accentCyan)
+                            .padding(.vertical, 10)
+
+                            if index < recent.count - 1 {
+                                Rectangle()
+                                    .fill(MimiTheme.hairlineDivider)
+                                    .frame(height: 0.5)
+                            }
                         }
-                        Divider()
                     }
                 }
             }
         }
+    }
+
+    private var emptyPlanHeroCard: some View {
+        let quickStyles: [(label: String, style: WorkoutPlanStyle)] = [
+            ("增肌减脂", .recomp),
+            ("AB训练", .abSplit),
+            ("上下肢", .upperLower),
+            ("全身", .fullBody)
+        ]
+
+        return ZStack(alignment: .topTrailing) {
+            MimiTheme.heroGradient
+
+            Circle()
+                .fill(MimiTheme.trainingOrange.opacity(0.28))
+                .frame(width: 170, height: 170)
+                .blur(radius: 42)
+                .offset(x: 40, y: -45)
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(MimiTheme.trainingOrange)
+                    Text("训练计划引擎")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(MimiTheme.trainingOrange)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("开始您的训练计划")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text("一键生成专属周期模板，或直接开启自由力量训练。")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                }
+
+                HStack(spacing: 8) {
+                    ForEach(quickStyles, id: \.label) { item in
+                        Button {
+                            presetPlanStyle = item.style
+                            showCreatePlanSheet = true
+                        } label: {
+                            Text(item.label)
+                                .font(.system(size: 12, weight: .semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.12))
+                                .foregroundStyle(.white)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Button {
+                    presetPlanStyle = .abSplit
+                    showCreatePlanSheet = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 14, weight: .bold))
+                        Text("生成 AI 训练计划")
+                            .font(.system(size: 15, weight: .bold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(MimiTheme.trainingOrange)
+                    .foregroundStyle(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(20)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: MimiTheme.cardCornerRadius, style: .continuous))
+        .shadow(color: MimiTheme.heroStart.opacity(0.18), radius: 14, x: 0, y: 6)
     }
 }
 
 struct CreateWorkoutPlanSheet: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedStyle: WorkoutPlanStyle = .abSplit
+    @State private var selectedStyle: WorkoutPlanStyle
     @State private var customName = ""
     @State private var cycleDays = 7
+
+    init(initialStyle: WorkoutPlanStyle = .abSplit) {
+        _selectedStyle = State(initialValue: initialStyle)
+    }
 
     var body: some View {
         NavigationStack {

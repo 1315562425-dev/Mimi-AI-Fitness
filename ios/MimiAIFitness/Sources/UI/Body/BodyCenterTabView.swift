@@ -16,10 +16,59 @@ struct BodyCenterTabView: View {
     @State private var selectedSection: BodySubSection = .composition19
     @State private var showImportSheet = false
     @State private var showManual19Sheet = false
+    @State private var isBioNoticeExpanded = false
+
+    private let rangeBarMetrics: Set<BodyMetricType> = [.weight, .bodyFatPercent, .bmi]
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                HStack(alignment: .center) {
+                    Text("身体成分与档案")
+                        .font(MimiTheme.pageTitleFont)
+                        .tracking(MimiTheme.pageTitleTracking)
+                        .foregroundStyle(MimiTheme.heroStart)
+
+                    Spacer()
+
+                    HStack(spacing: 8) {
+                        Button {
+                            showImportSheet = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "doc.text.viewfinder")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("OCR")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(MimiTheme.cardBackground)
+                            .foregroundStyle(MimiTheme.bodyBlue)
+                            .clipShape(Capsule())
+                            .shadow(color: MimiTheme.cardShadowColor, radius: 6, x: 0, y: 2)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            showManual19Sheet = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                                .background(MimiTheme.bodyBlue)
+                                .clipShape(Circle())
+                                .shadow(color: MimiTheme.bodyBlue.opacity(0.28), radius: 8, x: 0, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+                .background(MimiTheme.pageBackground)
+
                 Picker("模块", selection: $selectedSection) {
                     ForEach(BodySubSection.allCases) { sec in
                         Text(sec.rawValue).tag(sec)
@@ -28,30 +77,14 @@ struct BodyCenterTabView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+                .background(MimiTheme.pageBackground)
 
                 ScrollView {
-                    VStack(spacing: 16) {
+                    VStack(spacing: MimiTheme.cardSpacing) {
                         NavigationLink {
                             PrivateHealthEntryView(db: appState.repository.db)
                         } label: {
-                            TechCard {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "lock.shield.fill")
-                                        .font(.title2)
-                                        .foregroundStyle(MimiTheme.accentCyan)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("男性私密健康档案")
-                                            .font(.headline)
-                                            .foregroundStyle(.primary)
-                                        Text("AES-GCM 本地加密保存 · 隐私保护")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                            privateHealthShieldBanner
                         }
                         .buttonStyle(.plain)
 
@@ -66,25 +99,14 @@ struct BodyCenterTabView: View {
                             evolutionPhotosSection
                         }
                     }
-                    .padding(16)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 20)
                 }
                 .background(MimiTheme.pageBackground)
             }
-            .navigationTitle("身体成分与档案")
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        showImportSheet = true
-                    } label: {
-                        Label("OCR 识别", systemImage: "doc.text.viewfinder")
-                    }
-                    Button {
-                        showManual19Sheet = true
-                    } label: {
-                        Label("手动录入", systemImage: "plus.circle")
-                    }
-                }
-            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showImportSheet) {
                 XiaomiScaleImportSheet()
             }
@@ -94,26 +116,92 @@ struct BodyCenterTabView: View {
         }
     }
 
-    private var composition19Section: some View {
-        VStack(spacing: 16) {
-            TechCard {
-                HStack(alignment: .top, spacing: 10) {
+    private var privateHealthShieldBanner: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.white.opacity(0.18))
+                    .frame(width: 42, height: 42)
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("男性私密健康档案")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                Text("AES-GCM 本地加密保存 · 面容 ID 隐私保护")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.8))
+            }
+
+            Spacer()
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.85))
+        }
+        .padding(16)
+        .background(
+            LinearGradient(
+                colors: [MimiTheme.bodyBlue, Color(hex: 0x1E40AF)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: MimiTheme.cardCornerRadius, style: .continuous))
+        .shadow(color: MimiTheme.bodyBlue.opacity(0.24), radius: 12, x: 0, y: 5)
+    }
+
+    private var bioImpedanceNoticePill: some View {
+        Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                isBioNoticeExpanded.toggle()
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
                     Image(systemName: "info.circle.fill")
-                        .foregroundStyle(MimiTheme.accentAmber)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(MimiTheme.warningAmber)
+                    Text("体脂秤生物电阻抗估算提示")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(MimiTheme.heroStart)
+                    Spacer()
+                    Image(systemName: isBioNoticeExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+
+                if isBioNoticeExpanded {
                     Text("体脂秤指标属于生物电阻抗估算结果，不得直接作为医学检查结果；不同设备算法不同，系统已完整保留每条数据的设备来源。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(MimiTheme.warningAmber.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: isBioNoticeExpanded ? 16 : 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var composition19Section: some View {
+        VStack(spacing: MimiTheme.cardSpacing) {
+            bioImpedanceNoticePill
 
             let categories: [MetricCategory] = [.basic, .fat, .muscle, .composition, .metabolism]
             ForEach(categories, id: \.self) { category in
                 let metrics = BodyMetricType.xiaomi19Metrics.filter { $0.category == category }
                 TechCard(title: category.rawValue, subtitle: "\(metrics.count) 项") {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                         ForEach(metrics) { metric in
                             let summary = appState.metricSummaries[metric]
-                            let valText = summary?.currentSample.map { metric.formatted($0.value) } ?? "--"
+                            let currentVal = summary?.currentSample?.value
+                            let numberText = currentVal.map { String(format: "%.\(metric.decimalPlaces)f", $0) } ?? "--"
                             let deltaText: String = {
                                 if let prev = summary?.previousSample, let cur = summary?.currentSample {
                                     let diff = cur.value - prev.value
@@ -125,12 +213,30 @@ struct BodyCenterTabView: View {
                             NavigationLink {
                                 MetricDetailView(metricType: metric)
                             } label: {
-                                MetricTile(
-                                    title: metric.displayName,
-                                    valueText: valText,
-                                    subtitle: deltaText,
-                                    accent: MimiTheme.accentCyan
-                                )
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(metric.displayName)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+
+                                    MetricNumberDisplay(
+                                        valueText: numberText,
+                                        unitText: metric.unit
+                                    )
+
+                                    Text(deltaText)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(summary?.currentSample != nil ? MimiTheme.bodyBlue : .secondary)
+                                        .lineLimit(1)
+
+                                    if rangeBarMetrics.contains(metric) {
+                                        metricRangeStatusBar(metric: metric, value: currentVal)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .background(MimiTheme.pageBackground.opacity(0.7))
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             }
                             .buttonStyle(.plain)
                         }
@@ -143,7 +249,7 @@ struct BodyCenterTabView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("来源：\(latest.sourceName)（\(latest.deviceName)）")
                             .font(.caption.bold())
-                            .foregroundStyle(MimiTheme.accentCyan)
+                            .foregroundStyle(MimiTheme.bodyBlue)
                         if let std = latest.standardWeightKg {
                             Text("标准体重参考：\(String(format: "%.1f kg", std))").font(.subheadline)
                         }
@@ -163,6 +269,77 @@ struct BodyCenterTabView: View {
                 }
             }
         }
+    }
+
+    private func metricRangeStatusBar(metric: BodyMetricType, value: Double?) -> some View {
+        let bounds: (low: Double, high: Double) = {
+            switch metric {
+            case .bmi:
+                return (18.5, 24.0)
+            case .bodyFatPercent:
+                return appState.userProfile.gender == .female ? (18.0, 28.0) : (10.0, 20.0)
+            case .weight:
+                let heightM = max(appState.userProfile.heightCm / 100.0, 1.4)
+                let stdLow = 18.5 * heightM * heightM
+                let stdHigh = 24.0 * heightM * heightM
+                return (stdLow, stdHigh)
+            default:
+                return (0, 100)
+            }
+        }()
+
+        let statusInfo: (label: String, position: Double, color: Color)? = value.map { val in
+            if val < bounds.low {
+                let ratio = max(0.08, min(0.30, (val / max(bounds.low, 1)) * 0.33))
+                return ("偏低", ratio, MimiTheme.bodyBlue)
+            } else if val <= bounds.high {
+                let span = max(bounds.high - bounds.low, 0.1)
+                let ratio = 0.33 + ((val - bounds.low) / span) * 0.34
+                return ("标准", ratio, MimiTheme.nutritionGreen)
+            } else {
+                let over = min(1.0, (val - bounds.high) / max(bounds.high * 0.35, 1))
+                let ratio = 0.67 + over * 0.28
+                return ("偏高", ratio, MimiTheme.trainingOrange)
+            }
+        }
+
+        return VStack(alignment: .leading, spacing: 4) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 2) {
+                        Capsule().fill(MimiTheme.bodyBlue.opacity(0.35))
+                        Capsule().fill(MimiTheme.nutritionGreen.opacity(0.55))
+                        Capsule().fill(MimiTheme.trainingOrange.opacity(0.4))
+                    }
+                    .frame(height: 5)
+
+                    if let statusInfo {
+                        Circle()
+                            .fill(statusInfo.color)
+                            .frame(width: 9, height: 9)
+                            .overlay(
+                                Circle()
+                                    .stroke(Color.white, lineWidth: 1.5)
+                            )
+                            .offset(x: max(0, min(geo.size.width - 9, geo.size.width * statusInfo.position - 4.5)))
+                    }
+                }
+            }
+            .frame(height: 9)
+
+            HStack {
+                Text("偏低")
+                Spacer()
+                Text(statusInfo.map { "标准 · \($0.label)" } ?? "标准")
+                    .foregroundStyle(statusInfo?.color ?? .secondary)
+                    .fontWeight(statusInfo != nil ? .semibold : .regular)
+                Spacer()
+                Text("偏高")
+            }
+            .font(.system(size: 9))
+            .foregroundStyle(.secondary)
+        }
+        .padding(.top, 2)
     }
 
     private var circumferenceProfileSection: some View {

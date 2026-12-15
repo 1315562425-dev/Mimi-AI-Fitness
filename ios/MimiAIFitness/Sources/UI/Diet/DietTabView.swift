@@ -4,35 +4,28 @@ import PhotosUI
 
 struct DietTabView: View {
     @EnvironmentObject private var appState: AppState
-    @State private var showAddMealSheet = false
+    @State private var quickMealCategory: MealCategory?
     @State private var showTargetSheet = false
     @State private var showAddCustomFoodSheet = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: MimiTheme.cardSpacing) {
+                    headerBar
                     todayNutritionCard
                     mealsBreakdownCard
                     weeklyCalorieChartCard
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 20)
             }
-            .background(MimiTheme.pageBackground)
-            .navigationTitle("饮食与营养")
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("目标") { showTargetSheet = true }
-                    Button("自定义食物") { showAddCustomFoodSheet = true }
-                    Button {
-                        showAddMealSheet = true
-                    } label: {
-                        Image(systemName: "plus.circle.fill")
-                    }
-                }
-            }
-            .sheet(isPresented: $showAddMealSheet) {
-                AddMealLogSheet()
+            .background(MimiTheme.pageBackground.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(item: $quickMealCategory) { category in
+                AddMealLogSheet(initialCategory: category)
             }
             .sheet(isPresented: $showTargetSheet) {
                 NutritionTargetSheet()
@@ -43,72 +36,286 @@ struct DietTabView: View {
         }
     }
 
+    private var headerBar: some View {
+        HStack(alignment: .center) {
+            Text("饮食与营养")
+                .font(MimiTheme.pageTitleFont)
+                .tracking(MimiTheme.pageTitleTracking)
+                .foregroundStyle(MimiTheme.heroStart)
+
+            Spacer()
+
+            HStack(spacing: 8) {
+                Button {
+                    showTargetSheet = true
+                } label: {
+                    Text("目标")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(MimiTheme.cardBackground)
+                        .foregroundStyle(MimiTheme.heroStart)
+                        .clipShape(Capsule())
+                        .shadow(color: MimiTheme.cardShadowColor, radius: 6, x: 0, y: 2)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showAddCustomFoodSheet = true
+                } label: {
+                    Text("食物库")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(MimiTheme.cardBackground)
+                        .foregroundStyle(MimiTheme.heroStart)
+                        .clipShape(Capsule())
+                        .shadow(color: MimiTheme.cardShadowColor, radius: 6, x: 0, y: 2)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    quickMealCategory = .lunch
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(MimiTheme.nutritionGreen)
+                        .clipShape(Circle())
+                        .shadow(color: MimiTheme.nutritionGreen.opacity(0.28), radius: 8, x: 0, y: 3)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, 4)
+    }
+
     private var todayNutritionCard: some View {
         let nut = appState.todayNutritionSummary
         let target = appState.nutritionTarget
+        let targetCalories = max(target.dailyCalories, 1)
+        let consumed = nut.totalCalories
+        let remaining = max(0, target.dailyCalories - consumed)
+        let overAmount = max(0, consumed - target.dailyCalories)
+        let progress = min(max(consumed / targetCalories, 0), 1)
+
         return TechCard(title: "今日营养摄入", subtitle: "目标完成率 \(Int(min(100, nut.calorieCompletionRate * 100)))%") {
-            VStack(alignment: .leading, spacing: 12) {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    MetricTile(
-                        title: "总热量",
-                        valueText: "\(Int(nut.totalCalories)) kcal",
-                        subtitle: "目标 \(Int(target.dailyCalories)) kcal",
-                        accent: MimiTheme.accentAmber
-                    )
-                    MetricTile(
+            VStack(spacing: 18) {
+                // 大号弧形热量仪表盘
+                ZStack {
+                    // 背景弧 (240度)
+                    Circle()
+                        .trim(from: 0, to: 0.72)
+                        .stroke(
+                            MimiTheme.nutritionGreen.opacity(0.14),
+                            style: StrokeStyle(lineWidth: 14, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(140.4))
+
+                    // 进度弧
+                    Circle()
+                        .trim(from: 0, to: 0.72 * progress)
+                        .stroke(
+                            overAmount > 0 ? MimiTheme.trainingOrange : MimiTheme.nutritionGreen,
+                            style: StrokeStyle(lineWidth: 14, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(140.4))
+                        .animation(.spring(response: 0.6, dampingFraction: 0.8), value: progress)
+
+                    VStack(spacing: 4) {
+                        Text(overAmount > 0 ? "已超出目标" : "还可摄入")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+
+                        MetricNumberDisplay(
+                            valueText: "\(Int(overAmount > 0 ? overAmount : remaining))",
+                            unitText: "kcal",
+                            font: .system(size: 30, weight: .bold, design: .rounded),
+                            valueColor: overAmount > 0 ? MimiTheme.trainingOrange : MimiTheme.heroStart
+                        )
+
+                        HStack(spacing: 12) {
+                            Text("已摄入 \(Int(consumed))")
+                                .font(.system(size: 12, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                            Text("·")
+                                .foregroundStyle(.secondary)
+                            Text("目标 \(Int(target.dailyCalories)) kcal")
+                                .font(.system(size: 12, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .offset(y: 6)
+                }
+                .frame(width: 196, height: 164)
+                .frame(maxWidth: .infinity)
+
+                Rectangle()
+                    .fill(MimiTheme.hairlineDivider)
+                    .frame(height: 0.5)
+
+                // 三色横向进度条（绿 / 蓝 / 橙）
+                VStack(spacing: 12) {
+                    macroProgressBar(
                         title: "蛋白质",
-                        valueText: "\(Int(nut.totalProteinG)) g",
-                        subtitle: "目标 \(Int(target.proteinGrams)) g",
-                        accent: MimiTheme.accentCyan
+                        current: nut.totalProteinG,
+                        target: target.proteinGrams,
+                        unit: "g",
+                        color: MimiTheme.nutritionGreen
                     )
-                    MetricTile(
+                    macroProgressBar(
                         title: "碳水化合物",
-                        valueText: "\(Int(nut.totalCarbsG)) g",
-                        subtitle: "目标 \(Int(target.carbsGrams)) g",
-                        accent: MimiTheme.accentEmerald
+                        current: nut.totalCarbsG,
+                        target: target.carbsGrams,
+                        unit: "g",
+                        color: MimiTheme.bodyBlue
                     )
-                    MetricTile(
-                        title: "脂肪 / 饮水",
-                        valueText: "\(Int(nut.totalFatG))g / \(Int(nut.totalWaterMl))ml",
-                        subtitle: "目标 \(Int(target.fatGrams))g / \(Int(target.waterMl))ml",
-                        accent: MimiTheme.accentViolet
+                    macroProgressBar(
+                        title: "脂肪",
+                        current: nut.totalFatG,
+                        target: target.fatGrams,
+                        unit: "g",
+                        color: MimiTheme.trainingOrange,
+                        extraText: "饮水 \(Int(nut.totalWaterMl)) / \(Int(target.waterMl)) ml"
                     )
                 }
 
-                ForEach(nut.safetyNotices, id: \.self) { notice in
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "exclamationmark.shield.fill").foregroundStyle(MimiTheme.accentCoral)
-                        Text(notice).font(.caption).foregroundStyle(MimiTheme.accentCoral)
+                if !nut.safetyNotices.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(nut.safetyNotices, id: \.self) { notice in
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: "exclamationmark.shield.fill")
+                                    .foregroundStyle(MimiTheme.trainingOrange)
+                                    .font(.caption)
+                                Text(notice)
+                                    .font(.caption)
+                                    .foregroundStyle(MimiTheme.trainingOrange)
+                            }
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+        }
+    }
+
+    private func macroProgressBar(
+        title: String,
+        current: Double,
+        target: Double,
+        unit: String,
+        color: Color,
+        extraText: String? = nil
+    ) -> some View {
+        let ratio = target > 0 ? min(max(current / target, 0), 1) : 0
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(color)
+                        .frame(width: 7, height: 7)
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(MimiTheme.heroStart)
+                    if let extraText {
+                        Text("· \(extraText)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text("\(Int(current))")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(MimiTheme.heroStart)
+                    Text("/ \(Int(target)) \(unit)")
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(color.opacity(0.14))
+                    Capsule()
+                        .fill(color)
+                        .frame(width: max(6, geo.size.width * ratio))
+                        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: ratio)
+                }
+            }
+            .frame(height: 8)
         }
     }
 
     private var mealsBreakdownCard: some View {
         let todayLogs = appState.mealLogs.filter { Calendar.current.isDateInToday($0.eatenAt) }
         return TechCard(title: "今日分餐记录", subtitle: "\(todayLogs.count) 项") {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(MealCategory.allCases) { category in
+            VStack(alignment: .leading, spacing: 0) {
+                let categories = MealCategory.allCases
+                ForEach(Array(categories.enumerated()), id: \.element.id) { index, category in
                     let items = todayLogs.filter { $0.mealCategory == category }
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(category.rawValue).font(.subheadline.bold())
+                    let mealCalories = Int(items.reduce(0) { $0 + $1.calories })
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            Text(category.rawValue)
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(MimiTheme.heroStart)
+
                             Spacer()
-                            Text("\(Int(items.reduce(0) { $0 + $1.calories })) kcal")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+
+                            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                                Text("\(mealCalories)")
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(mealCalories > 0 ? MimiTheme.heroStart : .secondary)
+                                Text("kcal")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Button {
+                                quickMealCategory = category
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(MimiTheme.nutritionGreen)
+                                    .frame(width: 28, height: 28)
+                                    .background(MimiTheme.nutritionGreen.opacity(0.14))
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
                         }
+
                         if items.isEmpty {
-                            Text("未记录").font(.caption).foregroundStyle(.secondary)
+                            Text("暂未记录")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         } else {
                             ForEach(items) { entry in
                                 HStack {
-                                    VStack(alignment: .leading) {
-                                        HStack(spacing: 4) {
-                                            Text(entry.foodName).font(.subheadline)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 5) {
+                                            Text(entry.foodName)
+                                                .font(.subheadline)
+                                                .foregroundStyle(MimiTheme.heroStart)
                                             if entry.isEstimated {
-                                                Text("估算").font(.caption2).padding(.horizontal, 5).background(MimiTheme.accentAmber.opacity(0.2)).clipShape(Capsule())
+                                                Text("估算")
+                                                    .font(.system(size: 10, weight: .medium))
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 1)
+                                                    .background(MimiTheme.warningAmber.opacity(0.16))
+                                                    .foregroundStyle(MimiTheme.warningAmber)
+                                                    .clipShape(Capsule())
                                             }
                                         }
                                         Text("\(Int(entry.weightGrams))g · P:\(Int(entry.proteinG)) F:\(Int(entry.fatG)) C:\(Int(entry.carbsG))")
@@ -117,11 +324,18 @@ struct DietTabView: View {
                                     }
                                     Spacer()
                                     Text("\(Int(entry.calories)) kcal")
-                                        .font(.caption.monospacedDigit())
+                                        .font(.caption.monospacedDigit().weight(.semibold))
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                         }
-                        Divider()
+                    }
+                    .padding(.vertical, 10)
+
+                    if index < categories.count - 1 {
+                        Rectangle()
+                            .fill(MimiTheme.hairlineDivider)
+                            .frame(height: 0.5)
                     }
                 }
             }
@@ -144,7 +358,8 @@ struct DietTabView: View {
                     x: .value("日期", item.date, unit: .day),
                     y: .value("热量", item.kcal)
                 )
-                .foregroundStyle(MimiTheme.accentEmerald)
+                .foregroundStyle(MimiTheme.nutritionGreen.gradient)
+                .cornerRadius(6)
             }
             .frame(height: 170)
         }
@@ -155,7 +370,7 @@ struct AddMealLogSheet: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
 
-    @State private var category: MealCategory = .lunch
+    @State private var category: MealCategory
     @State private var searchText = ""
     @State private var selectedFood: FoodDatabaseItem?
     @State private var foodName = ""
@@ -167,6 +382,10 @@ struct AddMealLogSheet: View {
     @State private var waterMl = 0.0
     @State private var isEstimated = false
     @State private var showCamera = false
+
+    init(initialCategory: MealCategory = .lunch) {
+        _category = State(initialValue: initialCategory)
+    }
 
     private var filteredFoods: [FoodDatabaseItem] {
         if searchText.isEmpty { return appState.foodItems }
