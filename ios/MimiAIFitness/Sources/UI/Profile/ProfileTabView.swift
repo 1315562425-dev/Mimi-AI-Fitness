@@ -6,8 +6,8 @@ struct ProfileTabView: View {
     @State private var isDeepSeekConnected = false
 
     private var currentStageGoalText: String {
-        if let activeGoal = appState.goals.first {
-            return activeGoal.title
+        if let activeGoal = appState.goals.first(where: { !$0.isCompleted }) ?? appState.goals.first {
+            return "\(activeGoal.metricType.displayName)目标 \(activeGoal.metricType.formatted(activeGoal.targetValue))"
         }
         if let activePlan = appState.activeWorkoutPlan {
             return activePlan.style.rawValue
