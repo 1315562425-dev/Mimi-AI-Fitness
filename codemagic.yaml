@@ -1,0 +1,136 @@
+workflows:
+  ios-trollstore-ipa:
+    name: Mimi AI Fitness — iOS TrollStore IPA (Free Tier)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+      vars:
+        PROJECT_DIR: "ios/MimiAIFitness"
+        XCODE_PROJECT: "MimiAIFitness.xcodeproj"
+        XCODE_SCHEME: "MimiAIFitness"
+        BUNDLE_ID: "com.mimifitness.MimiAIFitness"
+        IPA_NAME: "MimiAIFitness-Final.ipa"
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: true
+      changeset:
+        includes:
+          - "ios/**"
+          - "codemagic.yaml"
+      cancel_previous_builds: true
+    scripts:
+      - name: Show macOS, Xcode, and iOS SDK versions
+        script: |
+          set -euo pipefail
+          uname -m
+          xcodebuild -version
+          echo "iOS SDK version: $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Run Swift Unit Tests (MimiCoreTests)
+        script: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          swift test --parallel
+
+      - name: Install XcodeGen and Procursus ldid
+        script: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+          ARCH=$(uname -m)
+          if [ "$ARCH" = "arm64" ]; then
+            LDID_URL="https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_arm64"
+          else
+            LDID_URL="https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64"
+          fi
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "$LDID_URL" -o "$HOME/.local/bin/ldid"
+          chmod +x "$HOME/.local/bin/ldid"
+          "$HOME/.local/bin/ldid" 2>&1 | head -n 3 || true
+
+      - name: Generate Xcode project and verify Scheme
+        script: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          xcodegen generate
+          xcodebuild -list -project "$XCODE_PROJECT"
+
+      - name: Build unsigned Release archive (iphoneos / arm64)
+        script: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          mkdir -p build
+          if ! xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -archivePath build/MimiAIFitness.xcarchive \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" 2>&1 | tee build/xcodebuild_archive.log; then
+            echo "=== Xcodebuild Archive Failed — Last 120 Error Lines ==="
+            tail -n 120 build/xcodebuild_archive.log
+            exit 1
+          fi
+
+      - name: Sign App with Ad-Hoc Entitlements and Package TrollStore IPA
+        script: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          rm -rf build/ipa
+          mkdir -p build/ipa/Payload
+          cp -R "build/MimiAIFitness.xcarchive/Products/Applications/MimiAIFitness.app" build/ipa/Payload/
+          APP_DIR="build/ipa/Payload/MimiAIFitness.app"
+          EXEC_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_DIR/Info.plist")
+          echo "CFBundleExecutable: $EXEC_NAME"
+          ls -la "$APP_DIR/$EXEC_NAME"
+          tr -d '\r' < Resources/MimiAIFitness.entitlements > build/clean.entitlements
+          plutil -lint build/clean.entitlements
+          cat build/clean.entitlements
+          # Ad-hoc sign with XML + DER entitlements so iOS 16.6 AMFI & TrollStore accept HealthKit + app-id
+          codesign --force --sign - --entitlements "$PWD/build/clean.entitlements" --timestamp=none "$APP_DIR"
+          (cd build/ipa && zip -r "../$IPA_NAME" Payload)
+          ls -lh "build/$IPA_NAME"
+
+      - name: Verify Info.plist, HealthKit.framework, and Embedded Entitlements
+        script: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          rm -rf build/verify_ipa
+          mkdir -p build/verify_ipa
+          unzip -q "build/$IPA_NAME" -d build/verify_ipa
+          VERIFY_APP="build/verify_ipa/Payload/MimiAIFitness.app"
+          ACTUAL_BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$VERIFY_APP/Info.plist")
+          EXEC_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$VERIFY_APP/Info.plist")
+          HEALTH_DESC=$(/usr/libexec/PlistBuddy -c "Print :NSHealthShareUsageDescription" "$VERIFY_APP/Info.plist")
+          echo "CFBundleIdentifier: $ACTUAL_BUNDLE_ID"
+          echo "CFBundleExecutable: $EXEC_NAME"
+          echo "NSHealthShareUsageDescription: $HEALTH_DESC"
+          test "$ACTUAL_BUNDLE_ID" = "$BUNDLE_ID"
+          test -n "$HEALTH_DESC"
+          file "$VERIFY_APP/$EXEC_NAME"
+          otool -L "$VERIFY_APP/$EXEC_NAME" | grep -i HealthKit
+          CODESIGN_ENTS=$(codesign -d --entitlements :- "$VERIFY_APP" 2>&1)
+          echo "$CODESIGN_ENTS"
+          echo "$CODESIGN_ENTS" | grep -q "com.apple.developer.healthkit"
+          echo "$CODESIGN_ENTS" | grep -q "application-identifier"
+          ! echo "$CODESIGN_ENTS" | grep -qi "invalid entitlements blob"
+          ENTS_OUTPUT=$("$HOME/.local/bin/ldid" -e "$VERIFY_APP/$EXEC_NAME")
+          echo "$ENTS_OUTPUT"
+          echo "$ENTS_OUTPUT" | grep -q "application-identifier"
+          echo "$ENTS_OUTPUT" | grep -q "com.apple.developer.healthkit"
+          echo "$ENTS_OUTPUT" | grep -A1 "com.apple.developer.healthkit" | grep -q "<true/>"
+
+    artifacts:
+      - ios/MimiAIFitness/build/MimiAIFitness-Final.ipa
+      - ios/MimiAIFitness/build/xcodebuild_archive.log
